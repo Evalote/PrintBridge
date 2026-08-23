@@ -1,0 +1,9 @@
+venv/
+venv_test/
+__pycache__/
+*.pyc
+app/printbridge.db
+app/uploads/*
+!app/uploads/.gitkeep
+data/
+.DS_Store

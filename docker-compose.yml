@@ -1,0 +1,23 @@
+services:
+  printbridge:
+    # Local build (what this defaults to): builds from the Dockerfile in
+    # this folder every time. Good for developing/testing changes.
+    build: .
+
+    # Pre-built image from GitHub Container Registry instead — comment out
+    # `build: .` above and uncomment the line below once you've pushed to
+    # GitHub and the Actions workflow has published an image (see
+    # TRUENAS.md). This is what you'd use on TrueNAS: no build step, no
+    # source code needed on the NAS at all, just this compose file.
+    # image: ghcr.io/<your-github-username>/<your-repo-name>:latest
+
+    container_name: printbridge
+    ports:
+      - "8000:8000"
+    volumes:
+      # Everything that needs to survive a container rebuild — the SQLite
+      # database and uploaded driver files — lives under ./data on the host.
+      # On TrueNAS, point this at a dataset instead of a relative path, e.g.
+      # /mnt/<pool>/printbridge/data:/data
+      - ./data:/data
+    restart: unless-stopped

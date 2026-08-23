@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PrintBridge — Admin</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+</head>
+<body>
+  <div class="app-shell">
+
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <div class="mark"><i class="ti ti-printer"></i></div>
+        <div class="brand">PrintBridge</div>
+      </div>
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-page="dashboard" onclick="showPage('dashboard')">
+          <i class="ti ti-layout-grid"></i> Dashboard
+        </button>
+        <button class="nav-item" data-page="printers" onclick="showPage('printers')">
+          <i class="ti ti-printer"></i> Printers
+        </button>
+        <button class="nav-item" data-page="drivers" onclick="showPage('drivers')">
+          <i class="ti ti-device-floppy"></i> Drivers
+        </button>
+        <button class="nav-item" data-page="devices" onclick="showPage('devices')">
+          <i class="ti ti-devices"></i> Devices
+        </button>
+        <button class="nav-item" data-page="users" onclick="showPage('users')">
+          <i class="ti ti-users"></i> Users &amp; SSO
+        </button>
+      </nav>
+      <div class="sidebar-footer">
+        <i class="ti ti-shield-check"></i>
+        Prototype — no auth yet
+      </div>
+    </div>
+
+    <div class="main-content">
+
+      <!-- Dashboard -->
+      <section class="page-section active" id="page-dashboard">
+        <div class="page-header"><h1>Dashboard</h1></div>
+        <div class="stat-grid">
+          <div class="stat-card">
+            <div class="stat-top"><span class="stat-label">Printers</span><i class="ti ti-printer stat-icon"></i></div>
+            <div class="stat-value" id="stat-printers">—</div>
+            <div class="stat-sub" id="stat-printers-sub">&nbsp;</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-top"><span class="stat-label">Paired devices</span><i class="ti ti-devices stat-icon"></i></div>
+            <div class="stat-value" id="stat-devices">—</div>
+            <div class="stat-sub">&nbsp;</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-top"><span class="stat-label">Drivers stored</span><i class="ti ti-device-floppy stat-icon"></i></div>
+            <div class="stat-value" id="stat-drivers">—</div>
+            <div class="stat-sub">&nbsp;</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-top"><span class="stat-label">Print jobs</span><i class="ti ti-file-description stat-icon"></i></div>
+            <div class="stat-value" id="stat-jobs">—</div>
+            <div class="stat-sub" id="stat-jobs-sub">&nbsp;</div>
+          </div>
+        </div>
+        <div class="card" id="job-breakdown-card" style="display:none">
+          <div class="card-header"><h3>Print jobs by printer</h3></div>
+          <table id="jobs-by-printer-table">
+            <thead><tr><th>Printer</th><th>Jobs</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="card" id="dashboard-help-card">
+          <div class="card-header"><h3 id="dashboard-help-title">Getting a device connected</h3></div>
+          <p class="hint" style="margin-top:0" id="dashboard-help-text">
+            Open <a href="/device" target="_blank" style="color:var(--accent)">/device</a> on the machine you want
+            to add — it simulates the client agent. It'll ask for a printer's quick code, which you can copy from
+            the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
+          </p>
+        </div>
+      </section>
+
+      <!-- Printers -->
+      <section class="page-section" id="page-printers">
+        <div class="page-header">
+          <h1>Printers</h1>
+        </div>
+
+        <div class="card" id="printers-empty-state" style="display:none; text-align:center; padding:40px 20px">
+          <i class="ti ti-printer" style="font-size:32px; color:var(--text-muted)"></i>
+          <h3 style="margin:12px 0 4px; color:var(--text)">No printers yet</h3>
+          <p class="hint" style="margin-top:0">Add your first printer below to get a pairing code and start connecting devices.</p>
+        </div>
+
+        <div class="card" id="printers-table-card">
+          <table id="printers-table">
+            <thead><tr><th>Name</th><th>Location</th><th>Address</th><th>Driver</th><th>Status</th><th>Quick code</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-header"><h3>Add a printer</h3></div>
+          <div class="row">
+            <input id="p-name" placeholder="Printer name" style="flex:1">
+            <input id="p-location" placeholder="Location" style="flex:1">
+            <input id="p-uri" placeholder="Address, e.g. ipp://192.168.1.50/ipp/print" style="flex:1.5">
+            <button class="icon-btn" onclick="addPrinter()"><i class="ti ti-plus"></i> Add printer</button>
+          </div>
+          <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). Check the printer's network settings page or ask your network admin if you're not sure.</p>
+        </div>
+      </section>
+
+      <!-- Drivers -->
+      <section class="page-section" id="page-drivers">
+        <div class="page-header"><h1>Drivers</h1></div>
+        <div class="card">
+          <table id="drivers-table">
+            <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-header"><h3>Upload a driver package</h3></div>
+          <form class="row" onsubmit="uploadDriver(event)">
+            <input type="file" id="d-file" required>
+            <input id="d-vendor" placeholder="Vendor" required style="flex:1">
+            <input id="d-version" placeholder="Version (optional — auto-detected if left blank)" style="flex:1">
+            <button class="icon-btn" type="submit"><i class="ti ti-upload"></i> Upload</button>
+          </form>
+          <p class="hint">Download driver installers from the manufacturer's site, then upload the package here. Leave version blank
+          and PrintBridge will try to detect it automatically — from the file's embedded version info (.exe, .msi), the PPD header
+          (.ppd), or a version-shaped number in the filename as a last resort.</p>
+        </div>
+      </section>
+
+      <!-- Devices -->
+      <section class="page-section" id="page-devices">
+        <div class="page-header"><h1>Paired devices</h1></div>
+        <div class="card">
+          <table id="devices-table">
+            <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Users & SSO -->
+      <section class="page-section" id="page-users">
+        <div class="page-header"><h1>Users &amp; SSO</h1></div>
+        <div class="card" style="max-width:420px">
+          <div class="card-header"><h3>Connect an identity provider</h3></div>
+          <div style="display:flex; flex-direction:column; gap:8px">
+            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
+              <span><i class="ti ti-brand-google"></i> Google Workspace</span>
+              <i class="ti ti-chevron-right"></i>
+            </button>
+            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
+              <span><i class="ti ti-brand-windows"></i> Microsoft 365 / Entra ID</span>
+              <i class="ti ti-chevron-right"></i>
+            </button>
+            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
+              <span><i class="ti ti-lock"></i> Okta</span>
+              <i class="ti ti-chevron-right"></i>
+            </button>
+          </div>
+          <p class="hint">Not wired up yet — this is a placeholder for the next build pass.</p>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+<script>
+function showPage(page) {
+  document.querySelectorAll('.page-section').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  document.getElementById(`page-${page}`).classList.add('active');
+  document.querySelector(`.nav-item[data-page="${page}"]`).classList.add('active');
+}
+
+let driversCache = [];
+let editingPrinterId = null;
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str ?? '';
+  return div.innerHTML;
+}
+
+function escapeAttr(str) {
+  return (str ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function driverOptionsHtml(printer) {
+  const options = ['<option value="">No driver assigned</option>'];
+  for (const d of driversCache) {
+    const selected = printer.driver_id === d.id ? 'selected' : '';
+    const label = d.version ? `${d.name} (v${d.version})` : d.name;
+    options.push(`<option value="${d.id}" ${selected}>${label}</option>`);
+  }
+  return options.join('');
+}
+
+function detectionLabel(method) {
+  const labels = {
+    ppd_header: 'PPD header',
+    pe_version_resource: 'Windows file info',
+    filename_pattern: 'Filename guess',
+    manual: 'Entered manually',
+    not_detected: 'Not detected',
+  };
+  return labels[method] || method || '—';
+}
+
+async function refreshAll() {
+  const [printers, drivers, devices, jobSummary] = await Promise.all([
+    fetch('/api/printers').then(r => r.json()),
+    fetch('/api/drivers').then(r => r.json()),
+    fetch('/api/devices').then(r => r.json()),
+    fetch('/api/print-jobs/summary').then(r => r.json()),
+  ]);
+  driversCache = drivers;
+
+  // Dashboard stats
+  const onlineCount = printers.filter(p => p.status === 'online').length;
+  document.getElementById('stat-printers').textContent = printers.length;
+  document.getElementById('stat-printers-sub').textContent =
+    printers.length ? `${onlineCount} online, ${printers.length - onlineCount} offline` : 'None added yet';
+  document.getElementById('stat-devices').textContent = devices.length;
+  document.getElementById('stat-drivers').textContent = drivers.length;
+
+  document.getElementById('stat-jobs').textContent = jobSummary.total;
+  document.getElementById('stat-jobs-sub').textContent =
+    jobSummary.total ? 'reported by connected devices' : 'Run the agent with --watch-jobs';
+
+  const printersWithJobs = jobSummary.by_printer.filter(p => p.job_count > 0);
+  document.getElementById('job-breakdown-card').style.display = printersWithJobs.length ? 'block' : 'none';
+  document.querySelector('#jobs-by-printer-table tbody').innerHTML = printersWithJobs.map(p => `
+    <tr><td>${escapeHtml(p.printer_name)}</td><td>${p.job_count}</td></tr>`).join('');
+
+  // Dashboard onboarding message when there's nothing set up yet
+  const helpTitle = document.getElementById('dashboard-help-title');
+  const helpText = document.getElementById('dashboard-help-text');
+  if (printers.length === 0) {
+    helpTitle.textContent = 'Get started';
+    helpText.innerHTML = `You don't have any printers yet. <a href="#" onclick="goAddPrinter();return false" style="color:var(--accent)">Add your first printer</a> to get a pairing code and start connecting devices.`;
+  } else {
+    helpTitle.textContent = 'Getting a device connected';
+    helpText.innerHTML = `Open <a href="/device" target="_blank" style="color:var(--accent)">/device</a> on the machine you want
+      to add — it simulates the client agent. It'll ask for a printer's quick code, which you can copy from
+      the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
+      Add <code>--watch-jobs</code> to the agent command to also report completed print jobs back here.`;
+  }
+
+  // Printers page: empty state vs table
+  document.getElementById('printers-empty-state').style.display = printers.length === 0 ? 'block' : 'none';
+  document.getElementById('printers-table-card').style.display = printers.length === 0 ? 'none' : 'block';
+
+  document.querySelector('#printers-table tbody').innerHTML = printers.map(p => printerRowHtml(p)).join('');
+
+  // Drivers table
+  document.querySelector('#drivers-table tbody').innerHTML = drivers.length ? drivers.map(d => `
+    <tr>
+      <td>${escapeHtml(d.name)}</td>
+      <td>${escapeHtml(d.vendor) || '—'}</td>
+      <td>${escapeHtml(d.version) || '<span style="color:var(--text-muted)">unknown</span>'}</td>
+      <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
+    </tr>`).join('')
+    : `<tr class="empty-row"><td colspan="4">No driver packages uploaded yet</td></tr>`;
+
+  // Devices table
+  document.querySelector('#devices-table tbody').innerHTML = devices.length ? devices.map(d => `
+    <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td></tr>`).join('')
+    : `<tr class="empty-row"><td colspan="3">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`;
+}
+
+function printerRowHtml(p) {
+  if (p.id === editingPrinterId) {
+    return `
+    <tr>
+      <td><input id="edit-name-${p.id}" value="${escapeAttr(p.name)}" style="width:100%"></td>
+      <td><input id="edit-location-${p.id}" value="${escapeAttr(p.location || '')}" style="width:100%"></td>
+      <td><input id="edit-uri-${p.id}" value="${escapeAttr(p.printer_uri || '')}" style="width:100%; font-family:'Courier New',monospace; font-size:12px"></td>
+      <td colspan="2" style="color:var(--text-muted); font-size:12px">Driver and status can't be changed while editing</td>
+      <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
+      <td class="row" style="flex-wrap:nowrap">
+        <button onclick="saveEditPrinter(${p.id})">Save</button>
+        <button class="secondary" onclick="cancelEditPrinter()">Cancel</button>
+      </td>
+    </tr>`;
+  }
+
+  return `
+    <tr>
+      <td>${escapeHtml(p.name)}</td>
+      <td>${escapeHtml(p.location) || '—'}</td>
+      <td style="font-family:'Courier New',monospace; font-size:12px; color:var(--text-muted)">${escapeHtml(p.printer_uri) || '—'}</td>
+      <td><select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select></td>
+      <td><span class="badge ${p.status}"><span class="dot"></span>${p.status}</span></td>
+      <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
+      <td class="row" style="flex-wrap:nowrap">
+        <button class="secondary" onclick="startEditPrinter(${p.id})" title="Edit"><i class="ti ti-pencil"></i></button>
+        <button class="secondary" onclick="regenerateCode(${p.id})" title="Regenerate code"><i class="ti ti-refresh"></i></button>
+        <button class="secondary" onclick="deletePrinter(${p.id}, '${escapeAttr(p.name)}')" title="Delete" style="color:#E24B4A"><i class="ti ti-trash"></i></button>
+      </td>
+    </tr>`;
+}
+
+function goAddPrinter() {
+  showPage('printers');
+  setTimeout(() => document.getElementById('p-name')?.focus(), 50);
+}
+
+function startEditPrinter(id) {
+  editingPrinterId = id;
+  refreshAll();
+}
+
+function cancelEditPrinter() {
+  editingPrinterId = null;
+  refreshAll();
+}
+
+async function saveEditPrinter(id) {
+  const name = document.getElementById(`edit-name-${id}`).value.trim();
+  const location = document.getElementById(`edit-location-${id}`).value.trim();
+  const printer_uri = document.getElementById(`edit-uri-${id}`).value.trim();
+
+  if (!name) {
+    alert("Printer name can't be empty.");
+    return;
+  }
+
+  const res = await fetch(`/api/printers/${id}`, {
+    method: 'PATCH', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, location, printer_uri})
+  });
+
+  if (!res.ok) {
+    const err = await res.json();
+    alert(`Couldn't save: ${err.detail || 'unknown error'}`);
+    return;
+  }
+
+  editingPrinterId = null;
+  refreshAll();
+}
+
+async function deletePrinter(id, name) {
+  if (!confirm(`Remove "${name}"? Any devices paired to it will no longer see it, and its quick code stops working immediately.`)) return;
+  await fetch(`/api/printers/${id}`, { method: 'DELETE' });
+  refreshAll();
+}
+
+async function addPrinter() {
+  const name = document.getElementById('p-name').value.trim();
+  const location = document.getElementById('p-location').value.trim();
+  const printer_uri = document.getElementById('p-uri').value.trim();
+  if (!name) return;
+  await fetch('/api/printers', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, location, printer_uri})
+  });
+  document.getElementById('p-name').value = '';
+  document.getElementById('p-location').value = '';
+  document.getElementById('p-uri').value = '';
+  refreshAll();
+}
+
+async function uploadDriver(e) {
+  e.preventDefault();
+  const file = document.getElementById('d-file').files[0];
+  const vendor = document.getElementById('d-vendor').value;
+  const version = document.getElementById('d-version').value;
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('vendor', vendor);
+  fd.append('version', version);
+  await fetch('/api/drivers', { method: 'POST', body: fd });
+  e.target.reset();
+  refreshAll();
+}
+
+async function copyCode(code, el) {
+  let success = false;
+
+  // navigator.clipboard only works in "secure contexts" — HTTPS, or
+  // localhost. Plain http://<lan-ip>:8000 (like a TrueNAS/home-server
+  // setup) doesn't count, so that API is silently unavailable there.
+  if (window.isSecureContext && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(code);
+      success = true;
+    } catch (e) {
+      success = false;
+    }
+  }
+
+  if (!success) {
+    // Fallback that works over plain HTTP too: a hidden, off-screen
+    // textarea plus the older execCommand('copy'). Deprecated API, but
+    // still broadly supported and doesn't require a secure context.
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = code;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      success = document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch (e) {
+      success = false;
+    }
+  }
+
+  const original = el.textContent;
+  el.textContent = success ? 'Copied!' : 'Copy failed — select manually';
+  setTimeout(() => { el.textContent = original; }, success ? 1200 : 2500);
+}
+
+async function setPrinterDriver(printerId, driverId) {
+  await fetch(`/api/printers/${printerId}/driver`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({driver_id: driverId ? parseInt(driverId, 10) : null})
+  });
+  refreshAll();
+}
+
+async function regenerateCode(printerId) {
+  if (!confirm('This invalidates the old code — any devices that haven\'t paired yet will need the new one. Continue?')) return;
+  await fetch(`/api/printers/${printerId}/regenerate-code`, { method: 'POST' });
+  refreshAll();
+}
+
+refreshAll();
+setInterval(() => { if (editingPrinterId === null) refreshAll(); }, 4000);
+</script>
+</body>
+</html>
