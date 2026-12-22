@@ -1,6 +1,9 @@
-"""Pure-function tests for the agent (no printers or CUPS needed)."""
+"""Agent tests (no printers or CUPS needed)."""
+import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent"))
 import printbridge_agent as agent  # noqa: E402
@@ -16,3 +19,50 @@ def test_windows_install_rejects_injection_in_host(monkeypatch):
     monkeypatch.setattr(agent.subprocess, "run", lambda *a, **k: called.append(a))
     assert agent.install_windows("P", 'ipp://x"; calc; "/ipp/print') is None
     assert called == []  # PowerShell never launched
+
+
+@pytest.fixture
+def key_path(tmp_path, monkeypatch):
+    path = tmp_path / "agent" / "agent.json"
+    monkeypatch.setattr(agent, "key_file", lambda: path)
+    return path
+
+
+def test_key_is_private_and_kept_per_server(key_path):
+    agent.save_key("http://a:8000/", "key-a")
+    agent.save_key("http://b:8000", "key-b")
+    assert agent.load_key("http://a:8000") == "key-a"
+    assert agent.load_key("http://b:8000/") == "key-b"
+    assert agent.load_key("http://c:8000") is None
+    if sys.platform != "win32":
+        assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+
+
+def test_unreadable_key_file_is_treated_as_no_key(key_path):
+    key_path.parent.mkdir()
+    key_path.write_text("not json")
+    assert agent.load_key("http://a:8000") is None
+
+
+def test_agent_against_running_server(client, live_url, key_path, monkeypatch, capsys):
+    """The real agent over real HTTP; only the OS print system is faked."""
+    monkeypatch.setattr(agent, "install_printer", lambda printer: "Q")
+    monkeypatch.setattr(agent, "get_completed_jobs", lambda queue: [{"external_job_id": "Q-1", "job_name": "doc"}])
+
+    def run(printer, *extra):
+        monkeypatch.setattr(sys, "argv", ["agent", "--server", live_url, "--code", printer["quick_code"],
+                                          "--device-name", "pc", *extra])
+        agent.main()
+
+    a, b = (client.post("/api/printers", json={"name": n}).json() for n in "AB")
+    run(a)
+    run(b)
+    assert len(client.get("/api/devices").json()) == 1
+
+    # First cycle reports the job; the computer is revoked before the second.
+    monkeypatch.setattr(agent.time, "sleep", lambda s: client.post("/api/devices/1/revoke"))
+    with pytest.raises(SystemExit) as stop:
+        run(a, "--watch-jobs")
+    assert stop.value.code == 1
+    assert client.get("/api/print-jobs/summary").json()["total"] == 1
+    assert "no longer accepts this computer" in capsys.readouterr().out

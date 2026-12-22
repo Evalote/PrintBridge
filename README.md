@@ -154,9 +154,14 @@ yet.
 
 - Quick codes never expire and can be reused. Anyone who has one can pair
   until an admin regenerates it.
-- Pairing (`POST /api/pair`) and job reports (`POST /api/print-jobs`) need no
-  sign-in, because the agent has none. There is no rate limit on them or on
-  sign-in attempts.
+- Pairing (`POST /api/pair`) needs only a quick code. It gives the computer its
+  own key, which job reports (`POST /api/print-jobs`) must carry. An admin can
+  revoke a computer on the Devices page.
+- Wrong guesses are limited over any 5 minutes: 10 passwords per account from
+  one address, 50 sign-ins per address, and 30 quick codes per address. Good
+  sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
+  with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
+  the proxy's address and its limits.
 - The server speaks plain HTTP. Put it behind an HTTPS reverse proxy for
   anything beyond a trusted test network, and don't expose it to the internet.
 
