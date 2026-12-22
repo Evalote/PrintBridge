@@ -17,11 +17,12 @@ DriverVer   = 01/02/2026,1.0.0.0
 
 [PBTEST]
 CopyFiles          = @pbtest.gpd
-DriverFile         = UNIDRV.DLL
-ConfigFile         = UNIDRVUI.DLL
-HelpFile           = UNIDRV.HLP
 DataFile           = pbtest.gpd
-CoreDriverSections = "{D20EA372-DD35-4950-9ED8-A6335AFE79F0},UNIDRV.OEM"
+CoreDriverSections = "{D20EA372-DD35-4950-9ED8-A6335AFE79F0},UNIDRV.OEM,UNIDRV_DATA"
+
+[PrinterPackageInstallation.amd64]
+PackageAware           = TRUE
+CoreDriverDependencies = {D20EA372-DD35-4950-9ED8-A6335AFE79F0}
 
 [DestinationDirs]
 DefaultDestDir = 66000

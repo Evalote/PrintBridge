@@ -97,7 +97,8 @@ def parse_inf(text: str) -> list[tuple[str, str]]:
             section = _unquote(expand(base)) + (f".{decoration}" if decoration else "")
             for model_line in sections.get(section.lower(), []):
                 name = _unquote(expand(_split_key(model_line)[0])).strip()
-                if name and name.isprintable():
+                # A name in {braces} is a shared part of other drivers, not a printer.
+                if name and name.isprintable() and not name.startswith("{"):
                     found[(name, arch)] = None
     return list(found)
 
