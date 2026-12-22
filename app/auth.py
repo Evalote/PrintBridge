@@ -13,7 +13,9 @@ providers are enabled lives in code or in the database:
 
   MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET / MICROSOFT_TENANT_ID
       From Azure Portal → App registrations. MICROSOFT_TENANT_ID can be a
-      specific tenant ID, or "common" to allow any Microsoft account.
+      specific tenant ID, or "common" (the default) to allow any Microsoft
+      account. "common" only works if the app registration itself allows
+      accounts from outside your organization.
       Redirect URI to register there: <your-server-url>/auth/callback/microsoft
 
   SESSION_SECRET_KEY
@@ -29,6 +31,7 @@ than erroring.
 """
 
 import os
+import re
 import time
 import bcrypt
 from authlib.integrations.starlette_client import OAuth
@@ -58,7 +61,7 @@ if GOOGLE_CONFIGURED:
     )
 
 if MICROSOFT_CONFIGURED:
-    tenant = os.environ.get("MICROSOFT_TENANT_ID", "common")
+    tenant = os.environ.get("MICROSOFT_TENANT_ID", "").strip() or "common"
     oauth.register(
         name="microsoft",
         client_id=os.environ["MICROSOFT_CLIENT_ID"],
@@ -66,6 +69,49 @@ if MICROSOFT_CONFIGURED:
         server_metadata_url=_MICROSOFT_DISCOVERY_OVERRIDE or f"https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration",
         client_kwargs={"scope": "openid email profile"},
     )
+
+
+_TENANT_ID_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
+
+
+async def id_token_claims_options(client) -> dict | None:
+    """Extra ID token checks for providers that serve many tenants from one
+    address, or None to use authlib's own check (an exact issuer match).
+
+    Microsoft's "common" and "organizations" addresses publish the issuer as a
+    template, https://login.microsoftonline.com/{tenantid}/v2.0, while each
+    token names the person's own tenant. Microsoft's rules for that case: the
+    token's `tid` must be a tenant ID, `iss` must be the template filled in with
+    it, and the signing key must be allowed to sign for that issuer.
+    https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens
+    """
+    metadata = await client.load_server_metadata()
+    template = metadata.get("issuer", "")
+    if "{tenantid}" not in template:
+        return None
+
+    def issuer_is_valid(claims, issuer) -> bool:
+        tenant_id = claims.get("tid")
+        if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+            return False
+        if issuer != template.replace("{tenantid}", tenant_id):
+            return False
+        # Read the keys now, not earlier: authlib fetches them while checking
+        # the signature, just before it calls this.
+        keys = client.server_metadata.get("jwks", {}).get("keys", [])
+        key = next((k for k in keys if k.get("kid") == claims.header.get("kid")), None)
+        if key is None:
+            return False
+        return key.get("issuer", template).replace("{tenantid}", tenant_id) == issuer
+
+    return {
+        "iss": {"essential": True, "validate": issuer_is_valid},
+        "aud": {"essential": True, "value": client.client_id},
+    }
+
+
+class EmailAlreadyUsed(ValueError):
+    """Someone signed in with SSO, but another account has that email."""
 
 
 def configured_providers() -> list[str]:
@@ -111,6 +157,11 @@ def upsert_user_from_claims(provider: str, claims: dict) -> dict:
     automatically on first login with no explicit "create account" step —
     without this, anyone in an allowed org who simply signs in would get
     full admin access, which isn't a safe default.
+
+    Raises EmailAlreadyUsed if a different account has this email. The two are
+    never joined automatically: a provider's email claim isn't proof of who
+    someone is (Microsoft says not to rely on it), so joining them could hand
+    an admin account to whoever can put that address on their own account.
     """
     email = claims.get("email")
     if not email:
@@ -135,6 +186,9 @@ def upsert_user_from_claims(provider: str, claims: dict) -> dict:
             )
             user_id = existing["id"]
         else:
+            if conn.execute("SELECT 1 FROM users WHERE lower(email) = lower(?)", (email,)).fetchone():
+                raise EmailAlreadyUsed("Another account already uses this email")
+
             is_first_ever = not any_user_exists()
             role = "admin" if is_first_ever else "user"
             cur = conn.execute(
@@ -177,7 +231,7 @@ def create_local_user(email: str, name: str, password: str, role: str = "user") 
     now = time.time()
     org_domain = email.split("@", 1)[-1]
     with db.get_db() as conn:
-        existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        existing = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
         if existing:
             raise ValueError("An account with that email already exists")
 

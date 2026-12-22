@@ -26,7 +26,8 @@ Explain commands for newcomers, prefer one-word entry points
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
-- Job dedupe: `UNIQUE(printer_id, external_job_id)` + `INSERT OR IGNORE`.
+- Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
+- SSO never joins or takes over an account with the same email (`EmailAlreadyUsed`): the email claim isn't proof of identity.
 - Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated.
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).

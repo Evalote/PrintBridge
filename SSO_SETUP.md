@@ -33,8 +33,10 @@ you need an Entra ID tenant of your own.
    SSO on an empty server, the first person to sign in becomes the admin, and
    you can no longer create a local account without signing in.
 2. **Use a different email for that local account** than the one you'll use
-   for SSO. Each email can belong to only one account, and signing in through
-   a second method with the same email currently fails with a server error.
+   for SSO. Each email can belong to only one account. If someone signs in with
+   SSO and the email is taken, PrintBridge refuses and says so. It never joins
+   the two accounts, because an email address alone doesn't prove who someone
+   is.
 3. **Set up HTTPS and a domain name**, unless you're only testing on the
    server itself. [Google](https://developers.google.com/identity/protocols/oauth2/web-server)
    and [Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)
@@ -79,8 +81,8 @@ sign-in fails. Only list a proxy you control.
 1. Go to [portal.azure.com](https://portal.azure.com) → Microsoft Entra ID
    → App registrations → New registration.
 2. Name it anything. Under "Supported account types," choose accounts in
-   **your own organization only**. The multi-organization options aren't
-   expected to work yet (see the note below).
+   **your own organization only**, unless you want to let in people from
+   outside it (see the note below).
 3. Redirect URI: platform **Web**, URI:
    `https://<your-domain>/auth/callback/microsoft`
    (or `http://localhost:8000/auth/callback/microsoft` for a local test)
@@ -95,10 +97,14 @@ sign-in fails. Only list a proxy you control.
    MICROSOFT_TENANT_ID=<directory (tenant) id>
    ```
 
-**Always set `MICROSOFT_TENANT_ID` to your own tenant ID.** If you leave it
-out, the server uses `common`, and sign-in is expected to fail: Microsoft's
-tokens then name the person's own tenant as the issuer, which doesn't match the
-issuer PrintBridge checks for.
+**Set `MICROSOFT_TENANT_ID` to your own tenant ID if you chose "your own
+organization only".** Microsoft refuses the sign-in otherwise (error
+`AADSTS50194`).
+
+You can leave it out only if you chose one of the options that allow accounts
+from any organization. The server then uses `common`, and **anyone with an
+account of the type you allowed can sign in**, starting as a read-only user who
+can see printers and their quick codes. Create your admin account first.
 
 ## Setting the session secret
 
@@ -150,9 +156,15 @@ $env:GOOGLE_CLIENT_SECRET="..."
   [Behind an HTTPS reverse proxy](#behind-an-https-reverse-proxy).
 - **"Sign-in didn't complete" on the login page** means the sign-in request
   expired or didn't match. Try again.
-- **"Internal Server Error" after signing in with Microsoft** can mean
-  `MICROSOFT_TENANT_ID` is missing or set to `common`.
-- **"Internal Server Error" after signing in** can also mean a local account,
-  or an account from the other provider, already uses that email.
+- **`AADSTS50194` on Microsoft's page** means `MICROSOFT_TENANT_ID` is missing,
+  but your app allows only your own organization. Set it to your tenant ID.
+- **"Another PrintBridge account already uses this email"** means a local
+  account, or an account from the other provider, has that email. Sign in with
+  that one, or have an admin remove it on the Users page and sign in again. The
+  new account starts as a read-only user.
+- **"Couldn't verify the reply from the sign-in provider"** means the sign-in
+  token failed a security check. The server log says which one.
+- **"Provider didn't return an email claim"** means the account has no email
+  address on the provider's side. Add one there.
 - For anything else, open an issue with the error message and the server log.
   Remove client secrets and email addresses first.
