@@ -414,7 +414,7 @@ async def upload_driver(
         extract_dir = UPLOAD_DIR / f"{dest.stem}_extracted"
         found = driver_inspect.find_driver_in_archive(dest, extract_dir)
         if found:
-            extracted_filename = str(found.relative_to(UPLOAD_DIR))
+            extracted_filename = found.relative_to(UPLOAD_DIR).as_posix()
             inspect_path = found
             inspect_filename = found.name
 
@@ -425,7 +425,7 @@ async def upload_driver(
     if models and extracted_filename:
         inf_path = extract_dir / models[0]["inf"]
         if inf_path.is_file():
-            extracted_filename = str(inf_path.relative_to(UPLOAD_DIR))
+            extracted_filename = inf_path.relative_to(UPLOAD_DIR).as_posix()
             inspect_path, inspect_filename = inf_path, inf_path.name
             inf_version = driver_package.inf_version(inf_path)
 
