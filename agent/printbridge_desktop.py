@@ -242,11 +242,15 @@ class SignIn(CenteredView):
     def __init__(self, app: App, message=""):
         super().__init__(app, "Sign in", app.server.address)
         self.browser: client.BrowserSignIn | None = None
-        for provider in app.server.providers:
-            plain_button(self.form, f"Sign in with {PROVIDERS[provider]}",
-                         lambda p=provider: self.use_browser(p), width=320).pack(pady=(0, 8))
-        if app.server.providers:
-            label(self.form, "or", 12, MUTED).pack(pady=(0, 4))
+        providers = app.server.providers
+        if providers:
+            row = ctk.CTkFrame(self.form, fg_color="transparent")
+            row.pack()
+            width = 320 if len(providers) == 1 else 155
+            for i, provider in enumerate(providers):
+                plain_button(row, f"Use {PROVIDERS[provider]}", lambda p=provider: self.use_browser(p),
+                             width=width).pack(side="left", padx=(10 if i else 0, 0))
+            label(self.form, "or with your PrintBridge account", 12, MUTED).pack(pady=(8, 4))
         label(self.form, "Email", 13, weight="bold").pack(anchor="w")
         self.email = entry(self.form, width=320)
         self.email.pack(pady=(4, 10))
