@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.base_client.errors import OAuthError
 from joserfc.errors import JoseError
 
+from . import __version__
 from . import database as db
 from . import driver_inspect
 from . import driver_package
@@ -24,7 +25,7 @@ from . import rate_limit
 BASE_DIR = Path(__file__).parent
 logger = logging.getLogger("uvicorn.error")
 
-app = FastAPI(title="PrintBridge (prototype)")
+app = FastAPI(title="PrintBridge (prototype)", version=__version__)
 
 # SESSION_SECRET_KEY should be set explicitly in any real deployment so
 # logins survive a server restart — see auth.py for details. Falling back
@@ -35,6 +36,7 @@ app.add_middleware(SessionMiddleware, secret_key=session_secret)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
+templates.env.globals["app_version"] = __version__
 
 UPLOAD_DIR = db.DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)

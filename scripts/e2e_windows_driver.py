@@ -7,6 +7,8 @@ Run as Administrator on a disposable machine only: it trusts a throwaway root
 certificate. Sign the test driver first:
     powershell -File scripts/sign_test_driver.ps1 -Folder <copy of tests/windows_driver>
     python scripts/e2e_windows_driver.py <that copy>
+To test the downloadable programs instead of the source code, add their paths:
+    python scripts/e2e_windows_driver.py <that copy> <server.exe> <agent.exe>
 """
 
 import io
@@ -66,12 +68,16 @@ def fake_printer(received: list[bytes]) -> int:
 
 def main():
     folder = Path(sys.argv[1])
+    server_command = [sys.executable, "-m", "app.serve"]
+    agent_command = [sys.executable, str(ROOT / "agent" / "printbridge_agent.py")]
+    if len(sys.argv) == 4:
+        server_command, agent_command = [sys.argv[2]], [sys.argv[3]]
     received: list[bytes] = []
     printer_port, server_port = fake_printer(received), free_port()
     base = f"http://127.0.0.1:{server_port}"
     data_dir = tempfile.mkdtemp()
     server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(server_port), "--log-level", "warning"],
+        [*server_command, "--host", "127.0.0.1", "--port", str(server_port)],
         cwd=ROOT, env={**os.environ, "PRINTBRIDGE_DATA_DIR": data_dir})
 
     def add_and_run(name: str, content: bytes) -> str:
@@ -83,8 +89,7 @@ def main():
         httpx.post(f"{base}/api/printers/{printer['id']}/driver",
                    json={"driver_id": driver["id"], "driver_model": MODEL}).raise_for_status()
         result = subprocess.run(
-            [sys.executable, str(ROOT / "agent" / "printbridge_agent.py"),
-             "--server", base, "--code", printer["quick_code"]],
+            [*agent_command, "--server", base, "--code", printer["quick_code"]],
             capture_output=True, text=True, timeout=600)
         print(f"----- {name}\n{result.stdout}{result.stderr}", flush=True)
         return result.stdout

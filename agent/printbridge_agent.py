@@ -30,6 +30,49 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+# Keep equal to __version__ in app/__init__.py (a test checks this).
+__version__ = "0.1.0"
+
+# True in the downloadable program, which carries its own copy of Python.
+PACKAGED = getattr(sys, "frozen", False)
+
+# Where Linux distributions keep the list of trusted HTTPS certificate issuers.
+CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch
+    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, Red Hat, Rocky
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # newer Fedora
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+)
+
+
+def prepare_packaged_program():
+    """Undo what the downloadable program's wrapper changes for its own use, so
+    the system's printing tools load the system's libraries and not ours."""
+    if platform.system() == "Windows":
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+        return
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = original
+    # The bundled Python doesn't know this distribution's certificate folder.
+    if "SSL_CERT_FILE" not in os.environ:
+        bundle = next((path for path in CA_BUNDLES if os.path.isfile(path)), None)
+        if bundle:
+            os.environ["SSL_CERT_FILE"] = bundle
+
+
+def owns_console() -> bool:
+    """True if the program was double-clicked on Windows, or opened its own
+    Administrator window, so that the window closes as soon as it ends."""
+    if not (PACKAGED and platform.system() == "Windows" and sys.stdin and sys.stdin.isatty()):
+        return False
+    import ctypes
+    # The packaged program is two processes; a terminal would be a third.
+    return ctypes.windll.kernel32.GetConsoleProcessList((ctypes.c_uint * 4)(), 4) <= 2
+
 
 class KeyRefused(Exception):
     """The server no longer accepts this computer's key."""
@@ -606,16 +649,28 @@ def install_printer(printer: dict, server: str = "", key: str | None = None) -> 
         return None
 
 
-def main():
+def ask(parser: argparse.ArgumentParser, option: str, question: str) -> str:
+    """Ask for a missing setting, for people who start the program by
+    double-clicking it. Scripts still get an error instead of a hang."""
+    answer = input(question).strip() if sys.stdin and sys.stdin.isatty() else ""
+    if not answer:
+        parser.error(f"{option} is required")
+    return answer
+
+
+def run():
     parser = argparse.ArgumentParser(description="PrintBridge client agent")
-    parser.add_argument("--server", required=True, help="PrintBridge server URL, e.g. http://192.168.1.10:8000")
-    parser.add_argument("--code", required=True, help="6-character quick code from the admin console")
+    parser.add_argument("--version", action="version", version=f"PrintBridge agent {__version__}")
+    parser.add_argument("--server", help="PrintBridge server URL, e.g. http://192.168.1.10:8000")
+    parser.add_argument("--code", help="6-character quick code from the admin console")
     parser.add_argument("--device-name", default=socket_module.gethostname(), help="Name to register this device as")
     parser.add_argument("--watch-jobs", action="store_true",
                          help="After installing, keep running and report completed print jobs back to the server")
     parser.add_argument("--interval", type=int, default=30,
                          help="Seconds between job checks when using --watch-jobs (default: 30)")
     args = parser.parse_args()
+    args.server = args.server or ask(parser, "--server", "Server address, e.g. http://192.168.1.10:8000: ")
+    args.code = args.code or ask(parser, "--code", "Printer's quick code: ")
 
     print(f"Redeeming code {args.code} against {args.server} ...")
     result = redeem_code(args.server, args.code, args.device_name)
@@ -642,6 +697,17 @@ def main():
             watch_jobs(args.server, watched, args.interval, key)
     elif failed:
         sys.exit(1)
+
+
+def main():
+    if PACKAGED:
+        prepare_packaged_program()
+    pause = owns_console()
+    try:
+        run()
+    finally:
+        if pause:
+            input("\nPress Enter to close this window.")
 
 
 if __name__ == "__main__":

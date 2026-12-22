@@ -1,0 +1,155 @@
+name: Downloads
+
+# Builds the agent and server as programs that run without Python, and tests
+# them on real Windows and on several Linux distributions. A tag such as v0.1.0
+# also puts them in a DRAFT release: nothing is public until someone opens the
+# draft on GitHub and publishes it. See docs/RELEASING.md.
+"on":
+  pull_request:
+    paths:
+      - "agent/**"
+      - "app/**"
+      - "scripts/*downloads*"
+      - "scripts/*windows*"
+      - "requirements*.txt"
+      - ".github/workflows/downloads.yml"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest }
+          - { arch: arm64, runner: windows-11-arm }
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-build.txt
+      - run: python scripts/build_downloads.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+      - name: Add a printer with the built programs
+        run: |
+          $server = (Get-Item dist/printbridge-server-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          ./scripts/smoke_downloads.ps1 -Server $server -Agent $agent
+      - name: Install a vendor driver with the built programs
+        if: matrix.arch == 'x64' # the test driver is for x64 only
+        run: |
+          $server = (Get-Item dist/printbridge-server-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          Copy-Item tests/windows_driver "$env:RUNNER_TEMP/driver" -Recurse
+          ./scripts/sign_test_driver.ps1 -Folder "$env:RUNNER_TEMP/driver"
+          python scripts/e2e_windows_driver.py "$env:RUNNER_TEMP/driver" $server $agent
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # This Python is made to run on old and new distributions alike. One from
+      # Ubuntu would tie the programs to that Ubuntu version or newer.
+      - name: Get a portable Python
+        run: |
+          pip install uv==0.14.0
+          uv venv --managed-python --python 3.12 "$RUNNER_TEMP/build"
+          uv pip install --python "$RUNNER_TEMP/build" -r requirements.txt -r requirements-build.txt
+      - run: $RUNNER_TEMP/build/bin/python scripts/build_downloads.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  linux-test:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        image:
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - debian:12
+          - debian:13
+          - rockylinux/rockylinux:8
+          - rockylinux/rockylinux:9
+          - fedora:latest
+          - opensuse/leap:15.6
+    name: ${{ matrix.image }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist
+      - name: Run the built programs
+        run: |
+          chmod +x dist/printbridge-*
+          docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash -c '
+            set -e
+            if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
+            elif command -v dnf; then dnf install -yq cups
+            else zypper -nq install cups cups-client curl; fi >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+            bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-agent-*'
+
+  draft-release:
+    if: github.event_name == 'push'
+    needs: [windows, linux, linux-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft
+      id-token: write # sign the proof of where the files were built
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check that the tag matches the version in the code
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' app/__init__.py)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but the code says $version"; exit 1; }
+      - name: Write the checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/printbridge-*
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes \
+            --title "PrintBridge ${GITHUB_REF_NAME#v}" --notes-file docs/DOWNLOADS.md

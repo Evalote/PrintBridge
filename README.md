@@ -29,6 +29,13 @@ installation happens through `agent/printbridge_agent.py`, which runs
 natively on the machine and calls into the OS's actual print system (CUPS on
 Linux/macOS, PowerShell's `Add-Printer` on Windows).
 
+## Download
+
+Ready-to-run programs for Windows and Linux are attached to each
+[release](https://github.com/Evalote/PrintBridge/releases), once the first one is
+published. They don't need Python. [`docs/DOWNLOADS.md`](docs/DOWNLOADS.md) says
+which file to choose. The rest of this page runs PrintBridge from its source code.
+
 ## Run the server
 
 You need Python 3.10 or newer. The first start needs internet access to

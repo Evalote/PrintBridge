@@ -1,0 +1,113 @@
+"""
+Builds the downloadable agent and server for the computer this runs on, into
+dist/. Nobody needs Python to run them.
+
+    pip install -r requirements.txt -r requirements-build.txt
+    python scripts/build_downloads.py
+
+PyInstaller can't build for another system: Windows programs are built on
+Windows and Linux ones on Linux (.github/workflows/downloads.yml does all of them).
+"""
+
+import importlib.metadata as metadata
+import os
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app import __version__  # noqa: E402
+
+BUILD, DIST = ROOT / "build", ROOT / "dist"
+SYSTEM = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}[platform.system()]
+ARCH = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}[platform.machine().lower()]
+
+
+def windows_details(program: str, description: str) -> Path:
+    """The version shown under Properties > Details in Windows Explorer."""
+    numbers = tuple(int(n) for n in re.match(r"(\d+)\.(\d+)\.(\d+)", __version__).groups()) + (0,)
+    fields = {
+        "CompanyName": "PrintBridge", "FileDescription": description, "FileVersion": __version__,
+        "InternalName": program, "OriginalFilename": f"{program}.exe",
+        "ProductName": "PrintBridge", "ProductVersion": __version__,
+        "LegalCopyright": "Copyright 2026 the PrintBridge authors. Apache License 2.0.",
+    }
+    strings = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in fields.items())
+    path = BUILD / f"{program}-version.txt"
+    path.write_text(
+        f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}), kids=["
+        f"StringFileInfo([StringTable('040904B0', [{strings}])]), "
+        "VarFileInfo([VarStruct('Translation', [1033, 1200])])])", encoding="utf-8")
+    return path
+
+
+def build(program: str, description: str, script: Path, *options: str):
+    name = f"{program}-{__version__}-{SYSTEM}-{ARCH}"
+    if SYSTEM == "windows":
+        options += ("--version-file", str(windows_details(program, description)))
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--clean",
+         "--log-level", "WARN", "--name", name, "--distpath", str(DIST),
+         "--workpath", str(BUILD), "--specpath", str(BUILD), *options, str(script)],
+        check=True, cwd=ROOT)
+
+
+def bundled_packages() -> list[str]:
+    """The packages in requirements.txt and everything they need."""
+    waiting = (ROOT / "requirements.txt").read_text().split()
+    found = {}
+    while waiting:
+        requirement = waiting.pop()
+        name = re.match(r"[A-Za-z0-9._-]+", requirement).group()
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        if key in found or "extra ==" in requirement:
+            continue
+        try:
+            found[key] = metadata.distribution(name)
+        except metadata.PackageNotFoundError:
+            continue  # only needed on another system or Python version
+        waiting += found[key].requires or []
+    return [found[key] for key in sorted(found)]
+
+
+def write_licenses():
+    """The programs contain other projects' code, whose licenses ask for their
+    text to be passed on."""
+    parts = []
+    python_license = next((p for p in (Path(sys.base_prefix) / "LICENSE.txt",
+                                       Path(os.__file__).parent / "LICENSE.txt") if p.is_file()), None)
+    if not python_license:
+        sys.exit("Python's own LICENSE.txt wasn't found")
+    parts.append(f"Python {platform.python_version()}\n\n{python_license.read_text(encoding='utf-8')}")
+    for dist in bundled_packages():
+        files = [f for f in dist.files or [] if re.search(r"licen[cs]e|copying|notice", f.name, re.I)
+                 and ".dist-info" in str(f)]
+        text = "\n\n".join(f.locate().read_text(encoding="utf-8", errors="replace") for f in files)
+        license_name = dist.metadata.get("License-Expression") or dist.metadata.get("License") or "see its project page"
+        parts.append(f"{dist.metadata['Name']} {dist.version}\n\n{text or license_name}")
+    (DIST / f"THIRD-PARTY-LICENSES-{SYSTEM}-{ARCH}.txt").write_text(
+        ("\n\n" + "=" * 78 + "\n\n").join(parts), encoding="utf-8")
+
+
+def main():
+    BUILD.mkdir(exist_ok=True)
+    DIST.mkdir(exist_ok=True)
+    # Adding a printer on Windows needs an administrator, so the agent asks for it.
+    elevate = ["--uac-admin"] if SYSTEM == "windows" else []
+    build("printbridge-agent", "PrintBridge agent", ROOT / "agent" / "printbridge_agent.py", *elevate)
+    launcher = BUILD / "printbridge_server.py"
+    launcher.write_text("from app.serve import main\n\nmain()\n")
+    build("printbridge-server", "PrintBridge server", launcher,
+          "--paths", str(ROOT),
+          "--add-data", f"{ROOT / 'app' / 'templates'}{os.pathsep}app/templates",
+          "--add-data", f"{ROOT / 'app' / 'static'}{os.pathsep}app/static")
+    write_licenses()
+    for file in sorted(DIST.iterdir()):
+        print(f"{file.stat().st_size / 1e6:7.1f} MB  {file.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()
