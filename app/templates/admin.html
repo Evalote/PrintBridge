@@ -85,10 +85,12 @@
         </div>
         <div class="card" id="job-breakdown-card" style="display:none">
           <div class="card-header"><h3>Print jobs by printer</h3></div>
+          <div class="table-wrap">
           <table id="jobs-by-printer-table">
             <thead><tr><th>Printer</th><th>Jobs</th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
         <div class="card" id="dashboard-help-card">
           <div class="card-header"><h3 id="dashboard-help-title">Getting a device connected</h3></div>
@@ -114,10 +116,12 @@
         </div>
 
         <div class="card" id="printers-table-card">
+          <div class="table-wrap">
           <table id="printers-table">
             <thead><tr><th>Name</th><th>Location</th><th>Address</th><th>Driver</th><th>Status</th><th>Quick code</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
         {% if user_role == 'admin' %}
         <div class="card">
@@ -137,10 +141,12 @@
       <section class="page-section" id="page-drivers">
         <div class="page-header"><h1>Drivers</h1></div>
         <div class="card">
+          <div class="table-wrap">
           <table id="drivers-table">
             <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th><th>Installs on</th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
         {% if user_role == 'admin' %}
         <div class="card">
@@ -148,7 +154,7 @@
           <form class="row" onsubmit="uploadDriver(event)">
             <input type="file" id="d-file" required>
             <input id="d-vendor" placeholder="Vendor" required style="flex:1">
-            <input id="d-version" placeholder="Version (optional — auto-detected if left blank)" style="flex:1">
+            <input id="d-version" placeholder="Version (optional)" style="flex:1">
             <button class="icon-btn" type="submit"><i class="ti ti-upload"></i> Upload</button>
           </form>
           <p class="hint">Download driver installers from the manufacturer's site, then upload the package here — <strong>.zip downloads are
@@ -166,10 +172,12 @@
       <section class="page-section" id="page-devices">
         <div class="page-header"><h1>Paired devices</h1></div>
         <div class="card">
+          <div class="table-wrap">
           <table id="devices-table">
             <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th><th>Access</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
       </section>
 
@@ -196,10 +204,12 @@
         </div>
         <div class="card" style="max-width:480px">
           <div class="card-header"><h3>Signed in via Google</h3></div>
+          <div class="table-wrap">
           <table id="google-users-table">
             <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
       </section>
 
@@ -226,10 +236,12 @@
         </div>
         <div class="card" style="max-width:480px">
           <div class="card-header"><h3>Signed in via Microsoft</h3></div>
+          <div class="table-wrap">
           <table id="microsoft-users-table">
             <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
         </div>
       </section>
 
@@ -238,10 +250,12 @@
         <div class="page-header"><h1>Users</h1></div>
         <div class="card" style="max-width:520px">
           <div class="card-header"><h3>All accounts</h3></div>
+          <div class="table-wrap">
           <table id="all-users-table">
             <thead><tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Last login</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
+          </div>
           <p class="hint">Role changes and removals take effect immediately, even if that person
           is logged in.</p>
         </div>
@@ -348,6 +362,7 @@ function driverModelHtml(printer) {
 function detectionLabel(method) {
   const labels = {
     ppd_header: 'PPD header',
+    inf_driver_version: 'Windows driver file',
     pe_version_resource: 'Windows file info',
     filename_pattern: 'Filename guess',
     manual: 'Entered manually',
@@ -356,7 +371,16 @@ function detectionLabel(method) {
   return labels[method] || method || '—';
 }
 
-async function refreshAll() {
+// Redrawing a table closes any dropdown that is open in it, so the automatic
+// refresh leaves a table alone while one of its fields is in use.
+function setRows(tableId, html, auto) {
+  const table = document.getElementById(tableId);
+  const field = document.activeElement;
+  if (auto && table.contains(field) && field.matches('select, input')) return;
+  table.querySelector('tbody').innerHTML = html;
+}
+
+async function refreshAll({ auto = false } = {}) {
   const [printers, drivers, devices, jobSummary, users] = await Promise.all([
     fetch('/api/printers').then(r => r.json()),
     fetch('/api/drivers').then(r => r.json()),
@@ -383,8 +407,8 @@ async function refreshAll() {
 
   const printersWithJobs = jobSummary.by_printer.filter(p => p.job_count > 0);
   document.getElementById('job-breakdown-card').style.display = printersWithJobs.length ? 'block' : 'none';
-  document.querySelector('#jobs-by-printer-table tbody').innerHTML = printersWithJobs.map(p => `
-    <tr><td>${escapeHtml(p.printer_name)}</td><td>${p.job_count}</td></tr>`).join('');
+  setRows('jobs-by-printer-table', printersWithJobs.map(p => `
+    <tr><td>${escapeHtml(p.printer_name)}</td><td>${p.job_count}</td></tr>`).join(''), auto);
 
   // Dashboard onboarding message when there's nothing set up yet
   const helpTitle = document.getElementById('dashboard-help-title');
@@ -405,10 +429,10 @@ async function refreshAll() {
   document.getElementById('printers-empty-state').style.display = printers.length === 0 ? 'block' : 'none';
   document.getElementById('printers-table-card').style.display = printers.length === 0 ? 'none' : 'block';
 
-  document.querySelector('#printers-table tbody').innerHTML = printers.map(p => printerRowHtml(p)).join('');
+  setRows('printers-table', printers.map(p => printerRowHtml(p)).join(''), auto);
 
   // Drivers table
-  document.querySelector('#drivers-table tbody').innerHTML = drivers.length ? drivers.map(d => `
+  setRows('drivers-table', drivers.length ? drivers.map(d => `
     <tr>
       <td>
         ${escapeHtml(d.name)}
@@ -420,29 +444,29 @@ async function refreshAll() {
       <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
       <td style="font-size:12px">${!d.problem ? 'Windows' : '<span style="color:var(--text-muted)">Stored only</span>'}</td>
     </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="5">No driver packages uploaded yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="5">No driver packages uploaded yet</td></tr>`, auto);
 
   // Devices table
-  document.querySelector('#devices-table tbody').innerHTML = devices.length ? devices.map(d => `
+  setRows('devices-table', devices.length ? devices.map(d => `
     <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td><td>${deviceAccessLabel(d.status)}</td><td>${
       IS_ADMIN && d.status === 'active' ? `<button class="secondary" onclick="revokeDevice(${d.id})" title="Revoke access">Revoke</button>` : ''}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="5">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`;
+    : `<tr class="empty-row"><td colspan="5">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`, auto);
 
   // Google / Microsoft / all-users tables
   const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
   const providerLabel = p => ({google: 'Google', microsoft: 'Microsoft', local: 'Local account'}[p] || p);
 
   const googleUsers = users.filter(u => u.provider === 'google');
-  document.querySelector('#google-users-table tbody').innerHTML = googleUsers.length ? googleUsers.map(u => `
+  setRows('google-users-table', googleUsers.length ? googleUsers.map(u => `
     <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="3">No one has signed in via Google yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="3">No one has signed in via Google yet</td></tr>`, auto);
 
   const microsoftUsers = users.filter(u => u.provider === 'microsoft');
-  document.querySelector('#microsoft-users-table tbody').innerHTML = microsoftUsers.length ? microsoftUsers.map(u => `
+  setRows('microsoft-users-table', microsoftUsers.length ? microsoftUsers.map(u => `
     <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="3">No one has signed in via Microsoft yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="3">No one has signed in via Microsoft yet</td></tr>`, auto);
 
-  document.querySelector('#all-users-table tbody').innerHTML = users.length ? users.map(u => `
+  setRows('all-users-table', users.length ? users.map(u => `
     <tr>
       <td>${escapeHtml(u.name)}</td>
       <td>${escapeHtml(u.email)}</td>
@@ -456,7 +480,7 @@ async function refreshAll() {
       <td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td>
       <td><button class="secondary" onclick="deleteUserAccount(${u.id})" title="Delete"><i class="ti ti-trash" style="color:#E24B4A"></i></button></td>
     </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="6">No accounts yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="6">No accounts yet</td></tr>`, auto);
 }
 
 function deviceAccessLabel(status) {
@@ -541,10 +565,10 @@ function printerRowHtml(p) {
       <td><input id="edit-uri-${p.id}" value="${escapeAttr(p.printer_uri || '')}" style="width:100%; font-family:'Courier New',monospace; font-size:12px"></td>
       <td colspan="2" style="color:var(--text-muted); font-size:12px">Driver and status can't be changed while editing</td>
       <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
-      <td class="row" style="flex-wrap:nowrap">
+      <td><div class="row-actions">
         <button onclick="saveEditPrinter(${p.id})">Save</button>
         <button class="secondary" onclick="cancelEditPrinter()">Cancel</button>
-      </td>
+      </div></td>
     </tr>`;
   }
 
@@ -562,11 +586,11 @@ function printerRowHtml(p) {
     <tr>
       <td>${escapeHtml(p.name)}</td>
       <td>${escapeHtml(p.location) || '—'}</td>
-      <td style="font-family:'Courier New',monospace; font-size:12px; color:var(--text-muted)">${escapeHtml(p.printer_uri) || '—'}</td>
+      <td class="address">${escapeHtml(p.printer_uri) || '—'}</td>
       <td>${driverCell}</td>
       <td><span class="badge ${p.status}"><span class="dot"></span>${p.status}</span></td>
       <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
-      <td class="row" style="flex-wrap:nowrap">${actionsCell}</td>
+      <td><div class="row-actions">${actionsCell}</div></td>
     </tr>`;
 }
 
@@ -700,7 +724,7 @@ async function regenerateCode(printerId) {
 }
 
 refreshAll();
-setInterval(() => { if (editingPrinterId === null) refreshAll(); }, 4000);
+setInterval(() => { if (editingPrinterId === null) refreshAll({ auto: true }); }, 4000);
 </script>
 </body>
 </html>

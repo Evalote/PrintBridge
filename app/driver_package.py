@@ -57,6 +57,17 @@ def windows_models(zip_path: Path) -> list[dict]:
     return models
 
 
+def inf_version(path: Path) -> str | None:
+    """The driver's own version, from a line such as DriverVer=06/11/2026,2.3.0.0"""
+    try:
+        sections = _sections(_decode(path.read_bytes()))
+    except OSError:
+        return None
+    value = dict(map(_key_value, sections.get("version", []))).get("driverver", "")
+    version = value.partition(",")[2].strip()
+    return version if re.fullmatch(r"\d+(\.\d+){0,3}", version) else None
+
+
 def _decode(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")

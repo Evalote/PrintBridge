@@ -414,20 +414,32 @@ async def upload_driver(
         extract_dir = UPLOAD_DIR / f"{dest.stem}_extracted"
         found = driver_inspect.find_driver_in_archive(dest, extract_dir)
         if found:
-            extracted_filename = str(found.relative_to(UPLOAD_DIR))
+            extracted_filename = found.relative_to(UPLOAD_DIR).as_posix()
             inspect_path = found
             inspect_filename = found.name
+
+    # A Windows driver package often carries helper programs too. What gets
+    # installed is the .inf, so show that file and its version.
+    models = driver_package.windows_models(dest)
+    inf_version = None
+    if models and extracted_filename:
+        inf_path = extract_dir / models[0]["inf"]
+        if inf_path.is_file():
+            extracted_filename = inf_path.relative_to(UPLOAD_DIR).as_posix()
+            inspect_path, inspect_filename = inf_path, inf_path.name
+            inf_version = driver_package.inf_version(inf_path)
 
     detection_method = "manual"
     if version.strip():
         # User supplied a version explicitly — trust it, skip detection.
         final_version = version.strip()
+    elif inf_version:
+        final_version, detection_method = inf_version, "inf_driver_version"
     else:
         detected = driver_inspect.detect_version(inspect_path, inspect_filename)
         final_version = detected["version"] or ""
         detection_method = detected["method"]
 
-    models = driver_package.windows_models(dest)
     sha256 = driver_package.sha256_file(dest)
 
     with db.get_db() as conn:

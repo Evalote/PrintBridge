@@ -4,9 +4,14 @@ uploaded file's name), so they must never run as script in an admin's browser.
 The first test needs no browser and always runs. The others click through the
 real page in Chromium and are skipped unless Playwright is installed:
     pip install playwright && playwright install chromium
+
+The last tests check that the page stays usable: dropdowns stay open and wide
+tables stay inside their card.
 """
+import io
 import os
 import re
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -105,3 +110,63 @@ def test_revoke_button(client, live_url, browser_page):
     page.wait_for_selector("#devices-table >> text=Revoked")
     assert page.locator("#devices-table button").count() == 0
     assert JS_BREAKOUT in prompts[0] and page.evaluate("window.pwned") is None
+
+
+def printer_with_several_drivers(client):
+    printer = client.post("/api/printers", json={
+        "name": "Upstairs Printer", "location": "Main Bedroom",
+        "printer_uri": "ipp://192.168.100.178:8631/ipp/print"}).json()
+    inf = ("[Version]\nClass=Printer\nDriverVer=06/11/2026,2.3.0.0\n[Manufacturer]\nBrother=Models,NTamd64\n"
+           "[Models.NTamd64]\n\"Brother MFC-L2900DW Printer\"=A\n\"Brother MFC-L2900DWXL Printer\"=A\n")
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("a.inf", inf)
+    driver_id = client.post("/api/drivers", data={"vendor": "Brother"},
+                            files={"file": ("gdi.zip", package.getvalue())}).json()["id"]
+    client.post(f"/api/printers/{printer['id']}/driver", json={"driver_id": driver_id})
+
+
+def test_automatic_refresh_leaves_an_open_dropdown_alone(client, live_url, browser_page):
+    printer_with_several_drivers(client)
+    page = browser_page
+    page.goto(live_url)
+    page.click('[data-page="printers"]')
+    page.locator("#printers-table select").nth(1).focus()
+    page.evaluate("window.dropdown = document.activeElement")
+    page.evaluate("refreshAll({ auto: true })")
+    assert page.evaluate("window.dropdown.isConnected")
+
+    # Choosing something still redraws the table, and so does the timer afterwards.
+    with page.expect_response("**/driver"):
+        page.locator("#printers-table select").nth(1).select_option("Brother MFC-L2900DWXL Printer")
+    page.wait_for_function("!window.dropdown.isConnected")
+    assert page.locator("#printers-table select").nth(1).input_value() == "Brother MFC-L2900DWXL Printer"
+    client.post("/api/printers", json={"name": "Added elsewhere"})
+    page.evaluate("refreshAll({ auto: true })")
+    assert page.locator("#printers-table tbody tr").count() == 2
+
+
+@pytest.mark.parametrize("width", [1627, 1440, 1280, 1024, 768, 390])
+def test_printers_table_stays_inside_its_card(client, live_url, browser_page, width):
+    printer_with_several_drivers(client)
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 700})
+    page.goto(live_url)
+    page.click('[data-page="printers"]')
+    page.wait_for_selector("#printers-table select >> nth=1")
+    # The icon font is blocked here, so give the icons the room they normally take.
+    page.add_style_tag(content=".ti { display: inline-block; width: 14px; height: 14px }")
+    size = page.evaluate("""() => {
+        const table = document.getElementById('printers-table'), box = table.parentElement;
+        const card = box.parentElement.getBoundingClientRect(), edge = box.getBoundingClientRect();
+        const middle = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+        return {
+            page: document.documentElement.scrollWidth, table: table.scrollWidth, box: box.clientWidth,
+            inside: edge.right <= card.right, scrolls: getComputedStyle(box).overflowX,
+            offCentre: Math.abs(middle(table.querySelector('.row-actions')) - middle(table.querySelector('tbody tr'))),
+        };
+    }""")
+    assert size["page"] <= width and size["inside"] and size["scrolls"] == "auto"
+    assert size["offCentre"] < 2
+    if width >= 1280 or width == 1024:  # room for everything without scrolling
+        assert size["table"] <= size["box"]
