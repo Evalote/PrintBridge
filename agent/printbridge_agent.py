@@ -439,6 +439,11 @@ class DriverError(Exception):
     the agent goes on to the standard driver."""
 
 
+class PublisherNotApproved(DriverError):
+    """The driver's signature is good, but Windows wants someone to approve its
+    publisher first. Vendors who don't sign through Microsoft all hit this."""
+
+
 MAX_PACKAGE_BYTES = 2 * 1024 ** 3
 MAX_UNPACKED_BYTES = 4 * 1024 ** 3
 
@@ -447,10 +452,11 @@ DRIVER_STORE_ERRORS = {
     0x800B0109: "this computer doesn't trust its publisher",
     0xE000022F: "it isn't signed",
     0xE0000235: "64-bit Windows needs the 64-bit version of Python for this",
-    0xE0000242: "its signature can't be traced to a publisher this computer trusts",
+    0xE0000242: "its publisher hasn't been approved on this computer",
     0xE0000243: "this computer isn't set up to trust its publisher",
     0xE000024B: "a file in it was changed after it was signed",
 }
+PUBLISHER_NOT_APPROVED = (0xE0000242, 0xE0000243)
 
 # Every value reaches PowerShell as an environment variable and never as script
 # text: driver names contain spaces, brackets and quotes, and this runs elevated.
@@ -514,7 +520,82 @@ def add_to_driver_store(inf: Path):
         error = ctypes.get_last_error()  # signed, which is what FormatError needs
         code = error & 0xFFFFFFFF
         reason = DRIVER_STORE_ERRORS.get(code) or ctypes.FormatError(error).strip()
-        raise DriverError(f"Windows refused the driver package: {reason} (error 0x{code:08X})")
+        kind = PublisherNotApproved if code in PUBLISHER_NOT_APPROVED else DriverError
+        raise kind(f"Windows refused the driver package: {reason} (error 0x{code:08X})")
+
+
+# Reads who signed a catalog, or adds/removes that signer in the computer's list
+# of approved publishers. .NET is used directly because PowerShell's certificate
+# commands don't load when the agent is started from PowerShell 7.
+PUBLISHER_PS = """
+$ErrorActionPreference = 'Stop'
+try {
+    $x509 = 'System.Security.Cryptography.X509Certificates'
+    $signed = [System.Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($env:PB_CATALOG)
+    $signer = New-Object "$x509.X509Certificate2" $signed
+    $store = New-Object "$x509.X509Store" 'TrustedPublisher', 'LocalMachine'
+    $store.Open('ReadWrite')
+    if ($env:PB_ACTION -eq 'add') { $store.Add($signer) }
+    if ($env:PB_ACTION -eq 'remove') { $store.Remove($signer) }
+    $store.Close()
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    [Console]::Out.Write($signer.GetNameInfo('SimpleName', $false))
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+"""
+
+
+def catalog_of(inf: Path) -> Path:
+    """The signature file that a driver's .inf names."""
+    data = inf.read_bytes()
+    text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "latin-1", errors="replace")
+    for name in re.findall(r'^[ \t]*CatalogFile[^=\r\n]*=[ \t]*"?([\w .()-]+)', text, re.MULTILINE | re.IGNORECASE):
+        if (inf.parent / name.strip()).is_file():
+            return inf.parent / name.strip()
+    raise DriverError("the driver's signature file is missing from the package")
+
+
+def publisher(catalog: Path, action: str = "read") -> str:
+    result = run_windows(
+        [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
+         "-Command", PUBLISHER_PS],
+        timeout=60, encoding="utf-8",
+        env={**os.environ, "PB_CATALOG": str(catalog), "PB_ACTION": action},
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise DriverError(f"the driver's publisher couldn't be read or approved ({' '.join(result.stderr.split())})")
+    return result.stdout.strip()
+
+
+def publisher_is_approved(name: str, approved: str | None) -> bool:
+    if approved is not None:
+        return approved == name
+    if not (sys.stdin and sys.stdin.isatty()):
+        return False
+    print(f"  This driver is signed by: {name}")
+    print("  Windows needs your approval to install a driver from this publisher.")
+    return input("  Install it? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def add_driver(inf: Path, approved: str | None):
+    """Adds the driver, asking about its publisher if Windows requires that.
+    The approval covers this driver only: it is withdrawn right after."""
+    try:
+        return add_to_driver_store(inf)
+    except PublisherNotApproved:
+        catalog = catalog_of(inf)
+        name = publisher(catalog)
+    if not publisher_is_approved(name, approved):
+        raise DriverError(f"its publisher, {name}, wasn't approved. To approve it, run the agent again and "
+                          f'answer y, or add --trust-publisher "{name}"')
+    publisher(catalog, "add")
+    try:
+        add_to_driver_store(inf)
+    finally:
+        publisher(catalog, "remove")
 
 
 def raw_port(uri: str) -> tuple[str, int]:
@@ -582,7 +663,8 @@ def run_windows(command: list[str], timeout: int, **kwargs) -> subprocess.Comple
         raise DriverError(f"a Windows tool couldn't be started ({e})")
 
 
-def install_windows_vendor(name: str, uri: str, package: dict, server: str, key: str | None) -> str:
+def install_windows_vendor(name: str, uri: str, package: dict, server: str, key: str | None,
+                           approved: str | None = None) -> str:
     """Installs the printer with its assigned vendor driver, or raises DriverError.
 
     Only the driver files are added, through Windows' own driver store. No setup
@@ -609,7 +691,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
             raise DriverError("the driver's .inf file is missing from the package")
 
         print(f"  Adding '{package['model']}' to Windows ...")
-        add_to_driver_store(inf_path)
+        add_driver(inf_path, approved)
 
     result = run_windows(
         [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
@@ -624,9 +706,21 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
     return queue
 
 
-def install_printer(printer: dict, server: str = "", key: str | None = None) -> str | None:
+def full_address(address: str) -> str:
+    """Turns a plain "192.168.1.50" or "printer.lan:9100" into a full address.
+    Without a port it becomes IPP, which most network printers understand."""
+    address = address.strip()
+    match = re.fullmatch(r"([A-Za-z0-9._-]+)(?::(\d{1,5}))?", address)
+    if not match:
+        return address
+    host, port = match.groups()
+    return f"ipp://{host}/ipp/print" if port in (None, "631") else f"socket://{host}:{port}"
+
+
+def install_printer(printer: dict, server: str = "", key: str | None = None,
+                    approved: str | None = None) -> str | None:
     name = printer["name"]
-    uri = printer.get("printer_uri")
+    uri = full_address(printer.get("printer_uri") or "")
     print(f"\nInstalling: {name}")
 
     if not uri:
@@ -643,7 +737,7 @@ def install_printer(printer: dict, server: str = "", key: str | None = None) -> 
     elif system == "Windows":
         if package:
             try:
-                return install_windows_vendor(name, uri, package, server, key)
+                return install_windows_vendor(name, uri, package, server, key, approved)
             except DriverError as e:
                 print(f"  Vendor driver not used: {e}.")
                 print("  Trying the standard Windows driver instead. Features such as stapling or tray")
@@ -669,6 +763,8 @@ def run():
     parser.add_argument("--server", help="PrintBridge server URL, e.g. http://192.168.1.10:8000")
     parser.add_argument("--code", help="6-character quick code from the admin console")
     parser.add_argument("--device-name", default=socket_module.gethostname(), help="Name to register this device as")
+    parser.add_argument("--trust-publisher", metavar="NAME",
+                         help="Windows: install a vendor driver signed by exactly this publisher without asking")
     parser.add_argument("--watch-jobs", action="store_true",
                          help="After installing, keep running and report completed print jobs back to the server")
     parser.add_argument("--interval", type=int, default=30,
@@ -686,7 +782,7 @@ def run():
     ok, failed = 0, 0
     watched = []
     for printer in printers:
-        queue = install_printer(printer, args.server, key)
+        queue = install_printer(printer, args.server, key, args.trust_publisher)
         if queue:
             ok += 1
             watched.append({"printer_id": printer["id"], "queue": queue})

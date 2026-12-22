@@ -127,7 +127,7 @@
             <input id="p-uri" placeholder="Address, e.g. ipp://192.168.1.50/ipp/print" style="flex:1.5">
             <button class="icon-btn" onclick="addPrinter()"><i class="ti ti-plus"></i> Add printer</button>
           </div>
-          <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). Check the printer's network settings page or ask your network admin if you're not sure.</p>
+          <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). A plain IP address works too. Check the printer's network settings page or ask your network admin if you're not sure.</p>
         </div>
         {% endif %}
       </section>
@@ -336,7 +336,7 @@ function driverModelHtml(printer) {
   if (!driver) return '';
   const names = driver.windows_models;
   const note = (text, color) => `<div style="font-size:11px; color:var(${color}); margin-top:2px">${text}</div>`;
-  if (names.length === 0) return note('Not installed automatically — see Drivers', '--amber');
+  if (driver.problem) return note(`Can't be installed: ${escapeHtml(driver.problem)}.`, '--amber');
   if (names.length === 1) return note(escapeHtml(names[0]), '--text-muted');
   const options = names.map(n =>
     `<option value="${escapeAttr(n)}" ${n === printer.driver_model ? 'selected' : ''}>${escapeHtml(n)}</option>`);
@@ -411,12 +411,12 @@ async function refreshAll() {
       <td>
         ${escapeHtml(d.name)}
         ${d.extracted_filename ? `<div style="font-size:11px; color:var(--text-muted); margin-top:2px"><i class="ti ti-file-zip"></i> using ${escapeHtml(d.extracted_filename.split('/').pop())} from archive</div>` : ''}
-        ${d.name && d.name.toLowerCase().endsWith('.zip') && !d.extracted_filename ? `<div style="font-size:11px; color:var(--amber); margin-top:2px"><i class="ti ti-alert-triangle"></i> no installer found inside — check manually</div>` : ''}
+        ${d.problem ? `<div style="font-size:11px; color:var(--amber); margin-top:2px"><i class="ti ti-alert-triangle"></i> Can't be installed: ${escapeHtml(d.problem)}.</div>` : ''}
       </td>
       <td>${escapeHtml(d.vendor) || '—'}</td>
       <td>${escapeHtml(d.version) || '<span style="color:var(--text-muted)">unknown</span>'}</td>
       <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
-      <td style="font-size:12px">${d.windows_models.length ? 'Windows' : '<span style="color:var(--text-muted)">Stored only</span>'}</td>
+      <td style="font-size:12px">${!d.problem ? 'Windows' : '<span style="color:var(--text-muted)">Stored only</span>'}</td>
     </tr>`).join('')
     : `<tr class="empty-row"><td colspan="5">No driver packages uploaded yet</td></tr>`;
 
