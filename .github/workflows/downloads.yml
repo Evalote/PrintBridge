@@ -124,9 +124,16 @@ jobs:
           chmod +x dist/printbridge-*
           docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash -c '
             set -e
-            if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
-            elif command -v dnf; then dnf install -yq cups
-            else zypper -nq install cups cups-client curl; fi >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+            install() {
+              if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
+              elif command -v dnf; then dnf install -yq cups
+              else zypper -nq install cups cups-client curl; fi
+            }
+            # Package mirrors fail now and then, which says nothing about the programs.
+            for try in 1 2 3; do
+              if install >/tmp/install.log 2>&1; then break; fi
+              cat /tmp/install.log; [ $try -lt 3 ]; sleep 10
+            done
             bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-client-*'
 
   draft-release:
