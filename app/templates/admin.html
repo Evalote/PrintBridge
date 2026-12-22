@@ -906,10 +906,15 @@ async function addPrinter(e) {
   const location = document.getElementById('p-location').value.trim();
   const printer_uri = document.getElementById('p-uri').value.trim();
   if (!name) return;
-  await fetch('/api/printers', {
+  const res = await fetch('/api/printers', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({name, location, printer_uri})
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(`Couldn't add ${name}: ${err.detail || 'unknown error'}`);
+    return;
+  }
   document.getElementById('p-name').value = '';
   document.getElementById('p-location').value = '';
   document.getElementById('p-uri').value = '';

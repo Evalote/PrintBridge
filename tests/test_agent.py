@@ -88,3 +88,52 @@ def test_slow_windows_is_reported_instead_of_crashing(monkeypatch, capsys):
     monkeypatch.setattr(agent.subprocess, "run", powershell)
     assert agent.install_windows("P", "ipp://192.0.2.1/ipp/print") is None
     assert "took more than" in capsys.readouterr().out
+
+
+COMPLETED = """\
+Front_Desk-3            ann               1024   Tue Dec 22 22:15:05 2026
+\tStatus: 
+\tAlerts: processing-to-stop-point
+\tqueued for Front_Desk
+Front_Desk-2            ann               1024   Tue Dec 22 22:14:58 2026
+\tStatus: 
+\tAlerts: job-canceled-by-user
+\tqueued for Front_Desk
+Other-1                 ann               1024   Tue Dec 22 22:14:11 2026
+\tStatus: 
+\tAlerts: job-completed-successfully
+\tqueued for Other
+"""
+
+
+def test_cups_history_skips_canceled_jobs_and_reads_dates_in_any_language(monkeypatch):
+    def lpstat(command, **kwargs):
+        assert kwargs["env"]["LC_ALL"] == "C"  # otherwise the date can't be read
+        return agent.subprocess.CompletedProcess(command, 0, COMPLETED, "")
+
+    monkeypatch.setattr(agent.shutil, "which", lambda name: name)
+    monkeypatch.setattr(agent.subprocess, "run", lpstat)
+    [job] = agent.get_completed_jobs_linux_mac("Front_Desk")
+    assert job["external_job_id"] == "Front_Desk-3"
+    assert job["completed_at"] == agent.datetime(2026, 12, 22, 22, 15, 5).timestamp()
+
+
+def test_windows_history_asks_for_exactly_this_printer(monkeypatch):
+    def powershell(command, **kwargs):
+        assert "HP" not in " ".join(command) and kwargs["env"]["PB_QUEUE"] == "HP"
+        event = {"RecordId": 7, "TimeCreated": 1797977705000, "Document": "Plan", "Pages": 2}
+        return agent.subprocess.CompletedProcess(command, 0, agent.json.dumps(event), "")
+
+    monkeypatch.setattr(agent.subprocess, "run", powershell)
+    assert agent.get_completed_jobs_windows("HP") == [
+        {"external_job_id": "HP-evt7", "job_name": "Plan", "pages": 2, "completed_at": 1797977705.0}]
+
+
+def test_standard_windows_printer_uses_the_port_in_its_address(monkeypatch):
+    def powershell(command, **kwargs):
+        env = kwargs["env"]
+        assert (env["PB_HOST"], env["PB_TCP"], env["PB_PORT"]) == ("10.0.0.5", "9101", "PB_10.0.0.5_9101")
+        return agent.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(agent.subprocess, "run", powershell)
+    assert agent.install_windows("Front Desk", "socket://10.0.0.5:9101") == "Front_Desk"

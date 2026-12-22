@@ -296,15 +296,9 @@ def verify_local_login(email: str, password: str) -> dict | None:
         return dict(updated)
 
 
-def local_users_exist() -> bool:
-    with db.get_db() as conn:
-        row = conn.execute("SELECT COUNT(*) AS c FROM users WHERE provider = 'local'").fetchone()
-        return row["c"] > 0
-
-
 def any_auth_configured() -> bool:
     """Login should be required once ANY auth method is set up — an SSO
-    provider configured via env vars, OR at least one local account having
-    been created. Matches the same 'stay open until something's actually
-    configured' philosophy the SSO-only version used."""
-    return bool(configured_providers()) or local_users_exist()
+    provider configured via env vars, OR any account in the database. SSO
+    accounts count too: otherwise a server used only with SSO would open up to
+    everyone the moment its SSO settings went missing."""
+    return bool(configured_providers()) or any_user_exists()

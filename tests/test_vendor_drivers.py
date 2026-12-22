@@ -52,7 +52,7 @@ def upload(client, data, filename="acme.zip"):
 
 def printer_with(client, data, model=None, filename="acme.zip"):
     driver = upload(client, data, filename)
-    printer = client.post("/api/printers", json={"name": "Desk", "printer_uri": "socket://10.0.0.5:9101"}).json()
+    printer = client.post("/api/printers", json={"name": f"Desk {filename}", "printer_uri": "socket://10.0.0.5:9101"}).json()
     r = client.post(f"/api/printers/{printer['id']}/driver", json={"driver_id": driver["id"], "driver_model": model})
     assert r.status_code == 200, r.text
     return printer, driver
@@ -245,15 +245,17 @@ def test_older_uploads_are_described_on_startup(make_client, tmp_path):
 
 # ---------- Agent on Windows ----------
 
+STANDARD = "Microsoft IPP Class Driver"
+
+
 class FakeWindows:
     def __init__(self):
         self.commands, self.added, self.refuse, self.vendor_code = [], [], False, 0
 
     def run(self, command, **kwargs):
         self.commands.append((command, kwargs))
-        if "env" in kwargs:
-            return subprocess.CompletedProcess(command, self.vendor_code, "", "no such driver")
-        return subprocess.CompletedProcess(command, 0, "OK", "")  # the standard driver
+        code = 0 if kwargs["env"]["PB_DRIVER"] == STANDARD else self.vendor_code
+        return subprocess.CompletedProcess(command, code, "", "no such driver")
 
     def add_to_driver_store(self, inf):
         assert inf.is_file()
@@ -263,7 +265,7 @@ class FakeWindows:
 
     @property
     def used_standard_driver(self):
-        return "Microsoft IPP Class Driver" in self.commands[-1][0][-1]
+        return any(options["env"]["PB_DRIVER"] == STANDARD for _, options in self.commands)
 
 
 @pytest.fixture

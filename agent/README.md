@@ -86,7 +86,7 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
   completed print jobs to the server, until you press Ctrl+C
 - `--interval` — optional; seconds between job checks (default 30)
 
-Reporting jobs on Windows is untested. It also needs the print log turned on,
+Reporting jobs on Windows needs the print log turned on,
 once, from an Administrator terminal:
 
 ```
@@ -144,6 +144,7 @@ copy the key, so use HTTPS where you can.
 - Anyone with a quick code can pair a computer. An admin can cut one off with
   **Revoke** on the Devices page.
 - Job reports don't include the page count on Linux and macOS.
+- On Linux and macOS, a job canceled before it started printing is still counted.
 - The key file's permissions on Windows haven't been tested on a real machine.
 - This is a script you run manually, not a background service. A real
   product would install this as a persistent agent that runs automatically

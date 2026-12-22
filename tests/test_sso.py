@@ -146,3 +146,13 @@ def test_local_account_cant_reuse_an_sso_email_in_other_case(sso_client, oidc):
     _login(sso_client)
     r = sso_client.post("/api/users", json={"email": "sso@example.com", "password": "longenough1"})
     assert r.status_code == 422 and "already exists" in r.json()["detail"]
+
+
+def test_removing_the_sso_settings_does_not_open_the_console(make_client, oidc):
+    """Regression: with only SSO accounts, everyone became an admin."""
+    env = {"GOOGLE_CLIENT_ID": oidc.client_id, "GOOGLE_CLIENT_SECRET": oidc.client_secret,
+           "_TEST_GOOGLE_DISCOVERY_URL": oidc.discovery_url}
+    _login(make_client(env))
+    without_sso = make_client()
+    assert without_sso.get("/api/printers").status_code == 401
+    assert without_sso.post("/api/printers", json={"name": "A"}).status_code == 401

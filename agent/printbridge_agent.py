@@ -179,18 +179,25 @@ def get_completed_jobs_linux_mac(queue: str) -> list[dict]:
 
     try:
         result = subprocess.run(
-            ["lpstat", "-W", "completed", "-o"],
+            ["lpstat", "-l", "-W", "completed", "-o"],
             capture_output=True, text=True, timeout=10,
+            # Otherwise the date is written the way this computer's language does.
+            env={**os.environ, "LC_ALL": "C"},
         )
     except subprocess.TimeoutExpired:
         return []
 
     jobs = []
+    current = None  # the job that the indented lines below it are about
     for line in result.stdout.splitlines():
-        line = line.strip()
-        if not line:
+        if line[:1].isspace():
+            # CUPS also lists jobs that were canceled or failed while printing. One
+            # canceled while it was still waiting can't be told apart from a printed one.
+            if current in jobs and re.match(r"\s*Alerts:.*\bjob-(canceled|aborted)", line):
+                jobs.remove(current)
             continue
-        m = CUPS_COMPLETED_LINE_RE.match(line)
+        current = None
+        m = CUPS_COMPLETED_LINE_RE.match(line.strip())
         if not m:
             continue
         queue_job, user, _size, date_str = m.groups()
@@ -206,7 +213,7 @@ def get_completed_jobs_linux_mac(queue: str) -> list[dict]:
         except ValueError:
             pass  # fall back to server-assigned timestamp if CUPS's format ever differs
 
-        jobs.append({
+        current = {
             "external_job_id": queue_job,
             # lpstat doesn't expose the original document title, only who
             # printed it — using a placeholder here would be dishonest, so
@@ -214,76 +221,50 @@ def get_completed_jobs_linux_mac(queue: str) -> list[dict]:
             "job_name": f"Print job (by {user})",
             "pages": None,
             "completed_at": completed_at,
-        })
+        }
+        jobs.append(current)
     return jobs
+
+
+# The event's own fields are used, not its message: the message is in the
+# computer's language and can mention another printer. Param5 is the printer.
+WINDOWS_JOBS_PS = """
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$since = (Get-Date).AddSeconds(-[int]$env:PB_SECONDS)
+$events = Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintService/Operational'; Id=307; StartTime=$since}
+@($events | Where-Object { $_.Properties[4].Value -eq $env:PB_QUEUE } | ForEach-Object {
+    [PSCustomObject]@{
+        RecordId = $_.RecordId
+        TimeCreated = ([DateTimeOffset]$_.TimeCreated).ToUnixTimeMilliseconds()
+        Document = [string]$_.Properties[1].Value
+        Pages = [int]$_.Properties[7].Value
+    }
+}) | ConvertTo-Json -Compress
+"""
 
 
 def get_completed_jobs_windows(queue: str, since_seconds: int = 3600) -> list[dict]:
-    """Best-effort completed-job history on Windows, via the Print Service
-    event log (event ID 307 = a document finished printing).
-
-    IMPORTANT — untested: I don't have a Windows machine to verify this
-    against, unlike the CUPS path above which was tested against a real
-    completed job. The event log this reads from is also OFF by default;
+    """Completed-job history on Windows, via the Print Service event log
+    (event ID 307 = a document finished printing). That log is OFF by default;
     enable it first with (as Administrator):
         wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
-    If this comes back empty even after real print jobs completed, that log
-    not being enabled is the first thing to check.
     """
-    ps_script = f"""
-$ErrorActionPreference = 'SilentlyContinue'
-$since = (Get-Date).AddSeconds(-{since_seconds})
-Get-WinEvent -FilterHashtable @{{LogName='Microsoft-Windows-PrintService/Operational'; Id=307; StartTime=$since}} |
-    Where-Object {{ $_.Message -like "*{queue}*" }} |
-    ForEach-Object {{
-        [PSCustomObject]@{{
-            RecordId = $_.RecordId
-            TimeCreated = $_.TimeCreated.ToUniversalTime().ToString("o")
-            Message = $_.Message
-        }}
-    }} | ConvertTo-Json -Compress
-"""
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=15, creationflags=HIDDEN,
+            ["powershell", "-NoProfile", "-Command", WINDOWS_JOBS_PS],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=HIDDEN,
+            env={**os.environ, "PB_QUEUE": queue, "PB_SECONDS": str(int(since_seconds))},
         )
-    except FileNotFoundError:
+        events = json.loads(result.stdout.strip() or "[]")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         return []
-
-    output = result.stdout.strip()
-    if not output:
-        return []
-
-    try:
-        events = json.loads(output)
-    except json.JSONDecodeError:
-        return []
-    if isinstance(events, dict):
-        events = [events]
-
-    jobs = []
-    for ev in events:
-        record_id = ev.get("RecordId")
-        message = ev.get("Message", "")
-        # Typical message: "Document 12, <name> owned by <user> ... printed
-        # on <printer> ... pages printed: N"
-        pages_match = re.search(r"pages printed:\s*(\d+)", message, re.IGNORECASE)
-        name_match = re.search(r"Document \d+, (.+?) owned by", message)
-
-        completed_at = None
-        try:
-            completed_at = datetime.fromisoformat(ev["TimeCreated"].replace("Z", "+00:00")).timestamp()
-        except (ValueError, KeyError):
-            pass
-
-        jobs.append({
-            "external_job_id": f"{queue}-evt{record_id}",
-            "job_name": name_match.group(1) if name_match else "Print job",
-            "pages": int(pages_match.group(1)) if pages_match else None,
-            "completed_at": completed_at,
-        })
-    return jobs
+    return [{
+        "external_job_id": f"{queue}-evt{event['RecordId']}",
+        "job_name": event["Document"] or "Print job",
+        "pages": event["Pages"] or None,
+        "completed_at": event["TimeCreated"] / 1000,
+    } for event in (events if isinstance(events, list) else [events])]
 
 
 def get_completed_jobs(queue: str) -> list[dict]:
@@ -392,53 +373,6 @@ def install_linux_or_mac(name: str, uri: str) -> str | None:
     return None
 
 
-def install_windows(name: str, uri: str) -> str | None:
-    queue = sanitize_queue_name(name)
-
-    # Pull a host/IP out of the URI (ipp://host/... or socket://host:port)
-    host = uri.split("://", 1)[-1].split("/")[0].split(":")[0]
-    # `host` is interpolated into a PowerShell script that runs elevated, and it
-    # comes from the server — so only allow hostname/IP characters. Without
-    # this, a hostile or compromised server could run commands on the client.
-    if not host or not re.fullmatch(r"[A-Za-z0-9._-]+", host):
-        print(f"  Could not parse a safe host from address '{uri}'.")
-        return None
-
-    port_name = f"PB_{queue}"
-    ps_script = f"""
-$ErrorActionPreference = 'Stop'
-try {{
-    Add-PrinterPort -Name "{port_name}" -PrinterHostAddress "{host}" -ErrorAction SilentlyContinue
-    Add-Printer -Name "{queue}" -PortName "{port_name}" -DriverName "Microsoft IPP Class Driver"
-    Write-Output "OK"
-}} catch {{
-    Write-Output "FAILED: $_"
-}}
-"""
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=180,  # the first use of a driver can be slow
-            creationflags=HIDDEN,
-        )
-    except FileNotFoundError:
-        print("  PowerShell not found — this needs to run on Windows.")
-        return None
-    except subprocess.TimeoutExpired:
-        print("  Failed: Windows took more than 3 minutes to add the printer. Restart the computer and try again.")
-        return None
-
-    output = result.stdout.strip()
-    if "OK" in output:
-        print(f"  Installed '{queue}' using the Microsoft IPP Class Driver.")
-        return queue
-
-    print(f"  Failed: {output or result.stderr.strip()}")
-    print(f"  (This usually needs to run as Administrator, and works best for IPP printers —")
-    print(f"  older raw/socket printers on Windows need a matching OEM driver installed first.)")
-    return None
-
-
 class DriverError(Exception):
     """The vendor driver can't be used. The message is shown to the person, and
     the agent goes on to the standard driver."""
@@ -465,7 +399,7 @@ PUBLISHER_NOT_APPROVED = (0xE0000242, 0xE0000243)
 
 # Every value reaches PowerShell as an environment variable and never as script
 # text: driver names contain spaces, brackets and quotes, and this runs elevated.
-INSTALL_VENDOR_PS = """
+INSTALL_PRINTER_PS = """
 $ErrorActionPreference = 'Stop'
 try {
     Add-PrinterDriver -Name $env:PB_DRIVER
@@ -619,6 +553,40 @@ def raw_port(uri: str) -> tuple[str, int]:
     return host, int(port) if scheme == "socket" and port else 9100
 
 
+def set_up_windows_printer(queue: str, driver: str, host: str, tcp_port: int) -> subprocess.CompletedProcess:
+    return run_windows(
+        [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
+         "-Command", INSTALL_PRINTER_PS],
+        timeout=180,  # the first use of a driver can be slow
+        env={**os.environ, "PB_DRIVER": driver, "PB_QUEUE": queue, "PB_HOST": host,
+             "PB_TCP": str(tcp_port), "PB_PORT": f"PB_{host}_{tcp_port}"},
+    )
+
+
+def install_windows(name: str, uri: str) -> str | None:
+    """Adds the printer with the driver that Windows itself brings. Doing it
+    again updates the printer, for example after its address changed."""
+    queue = sanitize_queue_name(name)
+    try:
+        host, tcp_port = raw_port(uri)
+    except DriverError:
+        print(f"  Could not parse a safe host from address '{uri}'.")
+        return None
+    try:
+        result = set_up_windows_printer(queue, "Microsoft IPP Class Driver", host, tcp_port)
+    except DriverError as e:
+        print(f"  Failed: {e}. Restart the computer and try again.")
+        return None
+    if result.returncode == 0:
+        print(f"  Installed '{queue}' using the Microsoft IPP Class Driver.")
+        return queue
+
+    print(f"  Failed: {' '.join(result.stderr.split())}")
+    print("  (This usually needs to run as Administrator, and works best for IPP printers —")
+    print("  older raw/socket printers on Windows need a matching OEM driver installed first.)")
+    return None
+
+
 def download_package(server: str, key: str | None, package: dict, dest: Path):
     """Downloads the driver package and checks its size and SHA-256.
 
@@ -666,7 +634,7 @@ def run_windows(command: list[str], timeout: int, **kwargs) -> subprocess.Comple
         return subprocess.run(command, capture_output=True, text=True, errors="replace",
                               timeout=timeout, creationflags=HIDDEN, **kwargs)
     except subprocess.TimeoutExpired:
-        raise DriverError("Windows took too long to install the driver")
+        raise DriverError(f"Windows took more than {timeout // 60} minutes")
     except OSError as e:
         raise DriverError(f"a Windows tool couldn't be started ({e})")
 
@@ -701,13 +669,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
         print(f"  Adding '{package['model']}' to Windows ...")
         add_driver(inf_path, approved)
 
-    result = run_windows(
-        [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
-         "-Command", INSTALL_VENDOR_PS],
-        timeout=180,
-        env={**os.environ, "PB_DRIVER": package["model"], "PB_QUEUE": queue, "PB_HOST": host,
-             "PB_TCP": str(tcp_port), "PB_PORT": f"PB_{host}_{tcp_port}"},
-    )
+    result = set_up_windows_printer(queue, package["model"], host, tcp_port)
     if result.returncode != 0:
         raise DriverError(f"Windows couldn't set up the printer with this driver: {' '.join(result.stderr.split())}")
     print(f"  Installed '{queue}' using the vendor driver '{package['model']}'.")

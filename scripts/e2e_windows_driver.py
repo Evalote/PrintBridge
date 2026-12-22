@@ -85,7 +85,8 @@ def main():
         driver = httpx.post(f"{base}/api/drivers", data={"vendor": "Test"},
                             files={"file": (f"{name}.zip", content)}).json()
         assert MODEL in driver["windows_models"], driver
-        printer = httpx.post(f"{base}/api/printers", json={
+        known = {p["name"]: p for p in httpx.get(f"{base}/api/printers").json()}
+        printer = known.get(name) or httpx.post(f"{base}/api/printers", json={
             "name": name, "printer_uri": f"socket://127.0.0.1:{printer_port}"}).json()
         httpx.post(f"{base}/api/printers/{printer['id']}/driver",
                    json={"driver_id": driver["id"], "driver_model": MODEL}).raise_for_status()
@@ -147,6 +148,15 @@ def main():
         assert driver_of("Unapproved") == MODEL, driver_of("Unapproved")
         print("OK: approving the publisher later moves the printer from the standard driver to the vendor's")
 
+        # The standard driver: adding the printer again follows a changed address.
+        sys.path.insert(0, str(ROOT / "agent"))
+        import printbridge_agent as agent
+        for port in (9100, printer_port):
+            assert agent.install_windows("Standard", f"socket://127.0.0.1:{port}") == "Standard"
+            assert powershell("(Get-Printer -Name Standard).PortName") == f"PB_127.0.0.1_{port}"
+        print("OK: adding a printer with the standard driver again updates its address")
+
+        subprocess.run(["wevtutil", "sl", "Microsoft-Windows-PrintService/Operational", "/e:true"], check=True)
         powershell("'Hello from PrintBridge' | Out-Printer -Name 'Signed'")
         for _ in range(60):
             if received:
@@ -154,6 +164,16 @@ def main():
             time.sleep(0.5)
         assert b"".join(received).startswith(b"\x1bE"), received[:1]
         print(f"OK: the test printer received {sum(map(len, received))} bytes made by the vendor driver")
+
+        for _ in range(30):
+            jobs = agent.get_completed_jobs_windows("Signed")
+            if jobs:
+                break
+            time.sleep(1)
+        print("Job history:", jobs)
+        assert len(jobs) == 1 and jobs[0]["pages"] == 1 and abs(jobs[0]["completed_at"] - time.time()) < 300, jobs
+        assert agent.get_completed_jobs_windows("Sign") == [], "another printer's jobs were counted"
+        print("OK: the finished print job is found in Windows' print log")
     except AssertionError:
         # What Windows itself recorded, to explain a failure.
         print(powershell(

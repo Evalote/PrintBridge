@@ -1,7 +1,8 @@
 import time
 
 def _printer(client):
-    return client.post("/api/printers", json={"name": "P", "printer_uri": "ipp://x/ipp/print"}).json()
+    name = f"P{len(client.get('/api/printers').json())}"
+    return client.post("/api/printers", json={"name": name, "printer_uri": "ipp://x/ipp/print"}).json()
 
 
 def test_pair_is_unauthenticated_reusable_and_case_insensitive(client):
