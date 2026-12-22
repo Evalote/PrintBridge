@@ -83,6 +83,19 @@ def any_user_exists() -> bool:
         return row["c"] > 0
 
 
+def get_session_user(session_user: dict) -> dict | None:
+    """Look up the account a session cookie refers to, or None if it's gone.
+    Provider and email must match as well as the id: if the database was reset
+    but SESSION_SECRET_KEY kept, the same id can belong to someone else."""
+    with db.get_db() as conn:
+        row = conn.execute(
+            """SELECT id, email, name, picture, provider, role FROM users
+               WHERE id = ? AND provider = ? AND email = ?""",
+            (session_user.get("id"), session_user.get("provider"), session_user.get("email")),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def upsert_user_from_claims(provider: str, claims: dict) -> dict:
     """
     Called after a successful OIDC login with the verified ID token claims.

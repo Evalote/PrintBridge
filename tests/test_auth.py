@@ -71,3 +71,50 @@ def test_pair_and_job_report_stay_open_when_locked_down(secured):
     assert d.status_code == 200
     assert anon.post("/api/print-jobs", json={"printer_id": p["id"], "external_job_id": "1"}).status_code == 200
     assert anon.get("/device").status_code == 200
+
+
+def _user_id(admin, email):
+    return next(u["id"] for u in admin.get("/api/users").json() if u["email"] == email)
+
+
+def test_deleted_admin_session_stops_working_immediately(secured):
+    admin, user_client = secured
+    bob = user_client()
+    bid = _user_id(admin, "bob@example.com")
+    assert admin.post(f"/api/users/{bid}/role", json={"role": "admin"}).status_code == 200
+    bob.post("/auth/login/local", json={"email": "bob@example.com", "password": "bobpass123"})
+    assert bob.post("/api/printers", json={"name": "A"}).status_code == 200
+
+    assert admin.delete(f"/api/users/{bid}").status_code == 200
+    assert bob.post("/api/printers", json={"name": "B"}).status_code == 401
+    assert bob.get("/api/printers").status_code == 401
+    # The pages must agree with each other, or the browser loops between them.
+    assert bob.get("/", follow_redirects=False).headers["location"] == "/login"
+    assert bob.get("/login", follow_redirects=False).status_code == 200
+
+    # A new account with the same email doesn't revive the old session.
+    admin.post("/api/users", json={"email": "bob@example.com", "password": "bobpass123", "role": "admin"})
+    assert bob.get("/api/printers").status_code == 401
+
+
+def test_role_change_applies_to_existing_session(secured):
+    admin, user_client = secured
+    bob = user_client()
+    bid = _user_id(admin, "bob@example.com")
+    assert bob.post("/api/printers", json={"name": "A"}).status_code == 403
+    admin.post(f"/api/users/{bid}/role", json={"role": "admin"})
+    assert bob.post("/api/printers", json={"name": "A"}).status_code == 200
+    assert "id=\"lu-email\"" in bob.get("/").text
+
+    admin.post(f"/api/users/{bid}/role", json={"role": "user"})
+    assert bob.post("/api/printers", json={"name": "B"}).status_code == 403
+    assert bob.get("/api/printers").status_code == 200
+    assert "id=\"lu-email\"" not in bob.get("/").text
+
+
+def test_session_from_another_database_is_rejected(secured):
+    """Same SESSION_SECRET_KEY, fresh database: user id 1 is now someone else."""
+    admin, _ = secured
+    with admin.main.db.get_db() as conn:
+        conn.execute("UPDATE users SET email = 'other@example.com', provider_subject = 'other@example.com' WHERE email = 'admin@example.com'")
+    assert admin.get("/api/users").status_code == 401

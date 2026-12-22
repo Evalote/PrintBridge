@@ -39,7 +39,13 @@ def on_startup():
 
 
 def current_user(request: Request) -> dict | None:
-    return request.session.get("user")
+    """The logged-in account as it is in the database right now. The session
+    cookie only says who someone is — never trust the role stored in it, or a
+    deleted or demoted admin keeps their rights until they log out."""
+    session_user = request.session.get("user")
+    if not session_user:
+        return None
+    return auth.get_session_user(session_user)
 
 
 def require_login(request: Request) -> dict:
@@ -401,9 +407,9 @@ def list_devices(_user: dict = Depends(require_login)):
 
 @app.get("/", response_class=HTMLResponse)
 def admin_page(request: Request):
-    if auth.any_auth_configured() and not current_user(request):
-        return RedirectResponse(url="/login")
     user = current_user(request)
+    if auth.any_auth_configured() and not user:
+        return RedirectResponse(url="/login")
     # If we got here without redirecting, either nothing's configured yet
     # (treat as admin — matches the open-access behavior everywhere else)
     # or there's a real logged-in user whose role we use as-is.

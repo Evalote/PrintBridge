@@ -237,8 +237,8 @@
             <thead><tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Last login</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
-          <p class="hint">Role changes take effect the next time that person logs in, not immediately —
-          the current session keeps whatever role it started with.</p>
+          <p class="hint">Role changes and removals take effect immediately, even if that person
+          is logged in.</p>
         </div>
         <div class="card" style="max-width:420px">
           <div class="card-header"><h3>Create a local account</h3></div>
@@ -282,6 +282,10 @@ window.fetch = async function (...args) {
   const response = await _originalFetch(...args);
   if (response.status === 401) {
     window.location.href = '/login';
+  } else if (response.status === 403 && IS_ADMIN) {
+    // This page was rendered for an admin who has since been demoted —
+    // reload to get the regular-user view.
+    window.location.reload();
   }
   return response;
 };

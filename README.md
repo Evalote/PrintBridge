@@ -131,11 +131,9 @@ yet), but it's real state stored server-side, not cosmetic.
   zero admins. Local accounts (email/password, no SSO needed) work
   independently of Google/Microsoft being configured — manage them from the
   Users tab.
-- **Role changes take effect on that person's next login, not immediately**
-  — role is cached in the session cookie rather than re-checked from the
-  database on every request. If you demote someone, their current session
-  keeps working with the old role until they log out and back in (or the
-  session expires).
+- Role changes and account removals take effect immediately, even for someone
+  who is already logged in. A newly promoted admin may need to refresh the page
+  to see the admin controls.
 - Driver version detection and printer-driver assignment work for real (see
   below) — but the agent still doesn't *install* the uploaded OEM driver package
   itself (running the vendor's installer, importing a PPD into CUPS). It currently
