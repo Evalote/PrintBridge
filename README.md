@@ -5,8 +5,8 @@ with a printer/driver registry and quick-code pairing, plus a **real**
 command-line agent (`agent/printbridge_agent.py`) that actually installs
 printers on a device's OS — not a simulation.
 
-This is deliberately thin — no real SSO, no OEM driver installation yet
-(see `agent/README.md`), no real print job routing. It's here so you can
+This is deliberately thin — no real SSO, vendor drivers installed
+on Windows only (see `docs/VENDOR_DRIVERS.md`), no real print job routing. It's here so you can
 click through the actual mechanics (codes, pairing, real installation) and
 find rough edges before more is built.
 
@@ -91,9 +91,10 @@ TrueNAS (or any Docker host) at, no build step needed on the NAS itself.
    retired), click **Regenerate** next to that printer — the old code stops
    working immediately and a new one takes its place.
 9. Try uploading any file on the Drivers tab of the admin page — it's stored
-   under `app/uploads/` and listed in the drivers table. (Note: uploading a
-   driver here doesn't install it yet — see `agent/README.md` for why that's
-   the next step, not this one.)
+   under `app/uploads/` and listed in the drivers table. A `.zip`
+   holding a Windows driver's `.inf` file is installed by the agent once it's
+   assigned to a printer; other files are only stored. See
+   [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md).
 
 ## Driver version detection and assignment
 
@@ -115,9 +116,9 @@ found it, so you're never guessing whether a version is real or made up.
 
 Each printer on the Printers tab now has a **Driver** dropdown listing every
 uploaded driver — pick one to associate it with that printer, or "No driver
-assigned" to clear it. This is purely a management/bookkeeping association
-for now (see the limitation above about the agent not installing OEM drivers
-yet), but it's real state stored server-side, not cosmetic.
+assigned" to clear it. On Windows the agent installs the assigned driver
+(see [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md)); on Linux and macOS
+the assignment is only a record for now.
 
 ## Known limitations (by design, for this stage)
 
@@ -134,13 +135,15 @@ yet), but it's real state stored server-side, not cosmetic.
 - Role changes and account removals take effect immediately, even for someone
   who is already logged in. A newly promoted admin may need to refresh the page
   to see the admin controls.
-- Driver version detection and printer-driver assignment work for real (see
-  below) — but the agent still doesn't *install* the uploaded OEM driver package
-  itself (running the vendor's installer, importing a PPD into CUPS). It currently
-  installs printers via driverless IPP Everywhere or a raw queue instead. See
-  `agent/README.md` for what real OEM installation would involve.
+- The agent installs assigned vendor drivers on Windows only. See
+  `docs/VENDOR_DRIVERS.md`.
 - Codes are permanent and reusable by design (easy to onboard a team), but that also
   means anyone who has the code can pair indefinitely until it's regenerated.
+- Wrong guesses are limited over any 5 minutes: 10 passwords per account from
+  one address, 50 sign-ins per address, and 30 quick codes per address. Good
+  sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
+  with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
+  the proxy's address and its limits.
 - SQLite + local file storage only; not meant for multi-user/production use yet.
 - No tests yet — this is for manual click-through and bug-finding.
 

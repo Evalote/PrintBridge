@@ -288,3 +288,9 @@ def test_linux_and_mac_keep_their_current_install(monkeypatch, capsys):
     monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri: "q")
     assert agent.install_printer(job(GOOD), "http://s", "CODE") == "q"
     assert "only installs those on Windows" in capsys.readouterr().out
+
+
+def test_wrong_codes_on_the_download_are_limited(client):
+    guess = lambda: client.post("/api/agent/driver", json={"code": "ZZZZZZ", "driver_id": 1}).status_code
+    assert [guess() for _ in range(31)] == [404] * 30 + [429]
+    assert client.post("/api/pair", json={"code": "ZZZZZZ", "device_name": "x"}).status_code == 429

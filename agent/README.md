@@ -68,12 +68,12 @@ Verify it actually landed in your OS's printer list:
 
 ## Known limitations (by design, for this stage)
 
-- **No vendor OEM driver installation yet.** This pass gets you a real,
-  working print queue via IPP Everywhere or raw sockets — good enough for
-  plain printing on most modern hardware. Installing an actual downloaded
-  OEM driver package (the `.exe`/`.ppd`/`.dmg` files from the Drivers page)
-  is a bigger next step: it means silently running the manufacturer's own
-  installer or importing their PPD, which differs per vendor and per OS.
+- **Vendor drivers install on Windows only.** If the printer has a driver
+  package assigned in the admin console, the Windows agent installs it, and
+  goes back to the standard driver if it can't. The package must be a `.zip`
+  containing the driver's `.inf` file; setup programs are never run. On Linux
+  and macOS an assigned driver is ignored for now. See
+  [`docs/VENDOR_DRIVERS.md`](../docs/VENDOR_DRIVERS.md).
 - No authentication — anyone with a code can run this against your server.
 - This is a script you run manually, not a background service. A real
   product would install this as a persistent agent that runs automatically

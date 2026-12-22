@@ -13,18 +13,20 @@ Explain commands for newcomers, prefer one-word entry points
 
 ## Layout
 - `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` OIDC + local users + roles
-- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection
+- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/rate_limit.py` failed-attempt limits
 - `app/templates/*.html`, `app/static/style.css` — Jinja admin UI (vanilla JS, 4 s auto-refresh)
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
 - `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
-- `/api/pair`, `POST /api/print-jobs`, `/device`, `/login` are intentionally unauthenticated (agent has no human login). Everything else: reads `require_login`, writes `require_admin`.
+- `/api/pair`, `POST /api/agent/driver`, `POST /api/print-jobs`, `/device`, `/login` are intentionally unauthenticated (agent has no human login). Everything else: reads `require_login`, writes `require_admin`.
 - Login is enforced only once an auth method exists (SSO env vars OR ≥1 user row); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin.
 - Never return `password_hash`. Secrets (`*_CLIENT_SECRET`, `SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
+- Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
+- Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, external_job_id)` + `INSERT OR IGNORE`.
-- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated.
+- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `pnputil`, which checks signatures (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).
 

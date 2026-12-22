@@ -39,6 +39,12 @@
 <script>
 let installed = [];
 
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str ?? '';
+  return div.innerHTML;
+}
+
 async function pair() {
   const code = document.getElementById('code').value.trim().toUpperCase();
   const device_name = document.getElementById('device-name').value.trim() || 'DEMO-DEVICE-01';
@@ -53,7 +59,7 @@ async function pair() {
     });
     if (!res.ok) {
       const err = await res.json();
-      msg.innerHTML = `<div class="error">${err.detail}</div>`;
+      msg.innerHTML = `<div class="error">${escapeHtml(err.detail)}</div>`;
       return;
     }
     const data = await res.json();
@@ -72,7 +78,7 @@ function renderPrinters() {
     tbody.innerHTML = '<tr><td colspan="2" style="color:#6B7178">No printers added yet</td></tr>';
     return;
   }
-  tbody.innerHTML = installed.map(p => `<tr><td>${p.name}</td><td>${p.location || '—'}</td></tr>`).join('');
+  tbody.innerHTML = installed.map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.location) || '—'}</td></tr>`).join('');
 }
 </script>
 </body>
