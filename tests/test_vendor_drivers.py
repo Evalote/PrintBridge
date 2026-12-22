@@ -135,6 +135,24 @@ def test_uninstallable_uploads_say_what_to_do(client, filename, data, advice):
     assert advice in client.get("/api/drivers").json()[0]["problem"]
 
 
+@pytest.mark.parametrize("typed, version, method", [
+    ("", "2.3.0.0", "inf_driver_version"), ("mine", "mine", "manual")])
+def test_package_shows_the_driver_not_a_helper_program(client, typed, version, method):
+    inf = ONE_MODEL.replace("Class=Printer", "Class=Printer\nDriverVer = 06/11/2026,2.3.0.0")
+    data = make_zip({"gdi/dpinstx64_9.9.exe": b"MZ", "gdi/ACME.INF": inf})
+    r = client.post("/api/drivers", data={"vendor": "Acme", "version": typed}, files={"file": ("gdi.zip", data)})
+    driver = r.json()
+    assert (driver["version"], driver["detection_method"]) == (version, method)
+    assert driver["extracted_filename"].endswith("gdi/ACME.INF")
+
+
+@pytest.mark.parametrize("line", ["", "DriverVer=", "DriverVer=06/11/2026", "DriverVer=06/11/2026,<b>1</b>"])
+def test_inf_without_a_usable_version(tmp_path, line):
+    path = tmp_path / "a.inf"
+    path.write_text(f"[Version]\nClass=Printer\n{line}\n")
+    assert driver_package.inf_version(path) is None
+
+
 def test_no_driver_assigned(client):
     printer = client.post("/api/printers", json={"name": "P"}).json()
     assert pair(client, printer["quick_code"])["driver_package"] is None

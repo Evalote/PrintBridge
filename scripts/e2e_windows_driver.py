@@ -139,6 +139,14 @@ def main():
         assert "using the vendor driver" in out
         print("OK: running it again updates the same printer")
 
+        # The refused attempt above left this printer on the standard driver.
+        before = driver_of("Unapproved")
+        assert before == "Microsoft IPP Class Driver", before
+        out = add_and_run("Unapproved", package(folder), *approve)
+        assert "using the vendor driver" in out
+        assert driver_of("Unapproved") == MODEL, driver_of("Unapproved")
+        print("OK: approving the publisher later moves the printer from the standard driver to the vendor's")
+
         powershell("'Hello from PrintBridge' | Out-Printer -Name 'Signed'")
         for _ in range(60):
             if received:

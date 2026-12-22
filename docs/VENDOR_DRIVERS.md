@@ -42,14 +42,20 @@ On Windows an assigned driver is tried first, because an admin chose it on purpo
    sends drivers assigned to a printer that computer is paired with.
 4. It checks size and SHA-256, and unpacks to a temporary folder, refusing unsafe paths.
 5. It adds the driver with Windows' `SetupCopyOEMInf`, with prompts turned off. **Windows refuses
-   unsigned or altered packages here**, and ones from a publisher the computer doesn't trust.
+   unsigned or altered packages here**, and ones whose publisher Windows can't identify.
    `pnputil` was tried first, but on an altered package it hung instead of refusing.
+   Some vendors, Brother for one, sign drivers themselves instead of through Microsoft. Windows
+   then wants the publisher approved, so the agent shows the publisher's name and asks
+   `Install it? [y/N]`. For unattended installs, use `--trust-publisher "Brother Industries, Ltd."`.
+   The approval is removed again right after the driver is added.
 6. It creates the printer, or updates it if it exists. Driver names are passed to PowerShell
    as data, never as script.
 
 Any failure prints the reason and moves on to the standard Windows driver.
 
 ## Limits to know about
+- **Only `.zip` packages are read.** For a `.7z`, `.rar` or a lone `.inf`, the console says to
+  zip the whole driver folder instead.
 - **Setup programs are never run.** `.exe` and `.msi` files have no common silent option and would
   run with full rights. Unpack them and upload the `.inf` folder instead.
 - **The checksum catches damage, not an attacker on plain HTTP**, since it travels with the
@@ -62,7 +68,8 @@ Any failure prints the reason and moves on to the standard Windows driver.
 ## Tested, and still to test
 Automatic, on each change: the whole path on a disposable GitHub Windows machine
 (`.github/workflows/windows-driver.yml`) with a small test driver and a stand-in printer. It
-checks that a signed package installs and prints, and that altered, unsigned or untrusted ones are refused.
+checks that a signed package installs and prints, that altered, unsigned or unapproved ones are refused, and
+that approving the publisher later replaces the standard driver on the same printer.
 
 That machine runs Windows Server in a test-signing mode, so an office PC may be stricter.
 
@@ -71,9 +78,7 @@ That machine runs Windows Server in a test-signing mode, so an office PC may be 
 - [ ] Vendor features work: trays, stapling, two-sided.
 - [ ] **GUESS:** for `ipp://` printers the agent sends vendor output to port 9100 on the same
       address. Common, but it can be switched off on the printer.
-- [ ] **GUESS:** most vendor packages are signed through Microsoft and install without extra steps.
-      One from a publisher the computer doesn't trust is refused (tested). An admin would then
-      have to trust that vendor's certificate on the computer first.
+- [ ] Answering `y` to the publisher question. Only `--trust-publisher` is tested on real Windows.
 - [ ] **GUESS:** with Windows protected print mode on, vendor drivers are blocked and the agent
       falls back to the standard driver.
 - [ ] ARM64 Windows. Only x64 is tested.

@@ -25,8 +25,12 @@ cmdlets with the "Microsoft IPP Class Driver". If the admin assigned a
 vendor driver, it tries that first. Older printers that don't speak IPP need
 one.
 
+Some vendors sign their drivers themselves. The agent then shows the
+publisher's name and asks `Install it? [y/N]`. If you answer no, it uses the
+standard driver. Run it again later to switch the same printer over.
+
 Both need the printer's network address to be set in the admin console
-(Printers page → Address).
+(Printers page → Address). A plain IP address works too.
 
 ## Requirements
 
@@ -50,6 +54,8 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
 - Without `--server` or `--code`, the agent asks for them
 - `--version` — show the agent's version and stop
 - `--device-name` — optional; defaults to this machine's hostname
+- `--trust-publisher NAME` — optional, Windows only; approve this driver
+  publisher without being asked, for example `"Brother Industries, Ltd."`
 - `--watch-jobs` — optional; keep running after installation and report
   completed print jobs to the server, until you press Ctrl+C
 - `--interval` — optional; seconds between job checks (default 30)
