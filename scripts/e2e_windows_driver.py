@@ -27,6 +27,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = "PrintBridge Test Driver (One)"
+PUBLISHER = "PrintBridge throwaway test"
 
 
 def package(folder: Path, change: dict[str, bytes | None] | None = None) -> bytes:
@@ -80,7 +81,7 @@ def main():
         [*server_command, "--host", "127.0.0.1", "--port", str(server_port)],
         cwd=ROOT, env={**os.environ, "PRINTBRIDGE_DATA_DIR": data_dir})
 
-    def add_and_run(name: str, content: bytes) -> str:
+    def add_and_run(name: str, content: bytes, *options: str) -> str:
         driver = httpx.post(f"{base}/api/drivers", data={"vendor": "Test"},
                             files={"file": (f"{name}.zip", content)}).json()
         assert MODEL in driver["windows_models"], driver
@@ -89,7 +90,7 @@ def main():
         httpx.post(f"{base}/api/printers/{printer['id']}/driver",
                    json={"driver_id": driver["id"], "driver_model": MODEL}).raise_for_status()
         result = subprocess.run(
-            [*agent_command, "--server", base, "--code", printer["quick_code"]],
+            [*agent_command, "--server", base, "--code", printer["quick_code"], *options],
             capture_output=True, text=True, timeout=600)
         print(f"----- {name}\n{result.stdout}{result.stderr}", flush=True)
         return result.stdout
@@ -107,23 +108,32 @@ def main():
 
         out = add_and_run("Unknown", package(folder))
         assert "doesn't trust its publisher" in out, "a package from an unknown publisher was accepted"
-        # Trust the test's certificate, as an administrator would a vendor's.
-        for store in ("Root", "TrustedPublisher"):
-            subprocess.run(["certutil", "-addstore", store, f"{folder}.cer"], check=True, capture_output=True)
+        # Now it has a certificate Windows can verify, like a vendor that signs its
+        # own drivers, but nobody has approved the publisher yet.
+        subprocess.run(["certutil", "-addstore", "Root", f"{folder}.cer"], check=True, capture_output=True)
+        out = add_and_run("Unapproved", package(folder))
+        assert f"publisher, {PUBLISHER}, wasn't approved" in out, "an unapproved publisher was accepted"
+        approve = ("--trust-publisher", PUBLISHER)
 
         gpd = (folder / "pbtest.gpd").read_bytes()
-        out = add_and_run("Changed", package(folder, {"pbtest.gpd": gpd + b"\r\n*% changed\r\n"}))
+        out = add_and_run("Changed", package(folder, {"pbtest.gpd": gpd + b"\r\n*% changed\r\n"}), *approve)
         assert "changed after it was signed" in out, "a changed package was accepted"
-        out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
+        out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}), *approve)
         assert "it isn't signed" in out, "an unsigned package was accepted"
-        assert MODEL not in {driver_of(q) for q in ("Unknown", "Changed", "Unsigned")}
+        assert MODEL not in {driver_of(q) for q in ("Unknown", "Unapproved", "Changed", "Unsigned")}
         print("OK: unknown-publisher, changed and unsigned packages are refused without a prompt")
         print("Fallback queue driver:", repr(driver_of("Changed")))
 
-        out = add_and_run("Signed", package(folder))
+        # Vendors often ship files compressed, with the last letter replaced by "_".
+        small = folder.parent / "pbtest.gp_"
+        subprocess.run(["makecab", str(folder / "pbtest.gpd"), str(small)], check=True, capture_output=True)
+        compressed = package(folder, {"pbtest.gpd": None, "pbtest.gp_": small.read_bytes()})
+        out = add_and_run("Signed", compressed, *approve)
         assert "using the vendor driver" in out
         assert driver_of("Signed") == MODEL, driver_of("Signed")
-        print("OK: printer installed with the vendor driver")
+        store = subprocess.run(["certutil", "-store", "TrustedPublisher"], capture_output=True, text=True).stdout
+        assert PUBLISHER not in store, "the approval was left behind"
+        print("OK: printer installed with the vendor driver, from compressed files, and the approval was withdrawn")
 
         out = add_and_run("Signed", package(folder))
         assert "using the vendor driver" in out

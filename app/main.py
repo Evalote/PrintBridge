@@ -336,6 +336,8 @@ def install_problem(driver) -> str | None:
     if extension in (".exe", ".msi"):
         return ("setup programs are never run; unpack it, for example with 7-Zip, then zip the folder "
                 "that holds the .inf file and upload the .zip")
+    if extension in (".7z", ".rar"):
+        return f"a {extension} file can't be read; make a .zip of the same folder and upload that"
     if extension == ".zip":
         return "no Windows printer driver (.inf) was found in this .zip"
     return "only a .zip with a Windows printer driver (.inf) can be installed automatically"

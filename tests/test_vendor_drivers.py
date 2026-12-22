@@ -125,6 +125,7 @@ def test_several_drivers_need_a_choice(client):
 @pytest.mark.parametrize("filename, data, advice", [
     ("BRPRM22A.INF", INF.encode(), "zip the whole folder"),
     ("setup.exe", b"MZ", "setup programs are never run"),
+    ("gdi.7z", b"7z", "make a .zip"),
     ("mac.zip", make_zip({"driver.pkg": b"x"}), "no Windows printer driver"),
     ("acme.ppd", b"*PPD-Adobe", "only a .zip"),
 ])
@@ -323,3 +324,48 @@ def test_vendor_driver_with_a_plain_address(windows, serve):
     assert agent.install_printer({**job(GOOD), "printer_uri": "192.168.1.50"}, "http://s", "KEY") == "Front_Desk"
     [(_, options)] = windows.commands
     assert options["env"]["PB_HOST"] == "192.168.1.50" and options["env"]["PB_TCP"] == "9100"
+
+
+@pytest.fixture
+def unapproved(windows, monkeypatch):
+    """Windows holding out for its publisher to be approved."""
+    approved, log = set(), []
+
+    def add(inf):
+        if "Brother" not in approved:
+            raise agent.PublisherNotApproved("not approved")
+        windows.added.append(inf.name)
+
+    def publisher(catalog, action="read"):
+        log.append(action)
+        {"add": approved.add, "remove": approved.discard, "read": lambda n: None}[action]("Brother")
+        return "Brother"
+
+    monkeypatch.setattr(agent, "add_to_driver_store", add)
+    monkeypatch.setattr(agent, "publisher", publisher)
+    return log
+
+
+SIGNED = make_zip({"x64/acme.inf": INF.replace("Class=Printer", "Class=Printer\nCatalogFile = acme.cat"), "x64/acme.cat": b"c"})
+
+
+def test_approved_publisher_is_trusted_only_while_installing(windows, unapproved, serve):
+    serve(SIGNED)
+    agent.install_printer(job(SIGNED), "http://s", "KEY", "Brother")
+    assert windows.added == ["acme.inf"] and unapproved == ["read", "add", "remove"]
+
+
+@pytest.mark.parametrize("name", [None, "Someone else"])
+def test_unapproved_publisher_falls_back(windows, unapproved, serve, monkeypatch, capsys, name):
+    serve(SIGNED)
+    monkeypatch.setattr(agent.sys, "stdin", io.StringIO())
+    agent.install_printer(job(SIGNED), "http://s", "KEY", name)
+    assert '--trust-publisher "Brother"' in capsys.readouterr().out
+    assert unapproved == ["read"] and windows.used_standard_driver
+
+
+@pytest.mark.parametrize("answer, installed", [("y", True), ("", False), ("n", False)])
+def test_person_is_asked_about_the_publisher(monkeypatch, answer, installed):
+    monkeypatch.setattr(agent.sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda prompt: answer)
+    assert agent.publisher_is_approved("Brother", None) is installed
