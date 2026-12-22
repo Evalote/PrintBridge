@@ -46,11 +46,16 @@ if qm status "$VMID" >/dev/null 2>&1; then die "VM $VMID already exists. Choose 
 STORAGE=${STORAGE:-$(pvesm status --content images | awk 'NR > 1 && $3 == "active" && !n++ { print $1 }')}
 [ -n "$STORAGE" ] || die "no storage for VM disks found. Set STORAGE=<name>."
 
+# Keep a copy of the output: it holds the VM's password, so only root can read it.
+LOG=/root/$NAME-$VMID.log
+(umask 077 && : > "$LOG")
+exec > >(tee -a "$LOG") 2>&1
+
 WORK=$(mktemp -d /var/tmp/printbridge.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 
-echo "Downloading Ubuntu 24.04 ..."
-curl -fL --progress-bar -o "$WORK/$IMAGE_FILE" "$IMAGE_URL/$IMAGE_FILE"
+echo "Downloading Ubuntu 24.04 (about 600 MB) ..."
+curl -fsSL -o "$WORK/$IMAGE_FILE" "$IMAGE_URL/$IMAGE_FILE"
 curl -fsS -o "$WORK/SHA256SUMS" "$IMAGE_URL/SHA256SUMS"
 (cd "$WORK" && sha256sum --quiet --ignore-missing -c SHA256SUMS) || die "the download is damaged. Run the script again."
 mv "$WORK/$IMAGE_FILE" "$WORK/disk.qcow2"
@@ -82,17 +87,19 @@ mkdir -p "$(dirname "$SEED_PATH")"
 (umask 077 && genisoimage -quiet -output "$SEED_PATH" -volid cidata -joliet -rock "$WORK/seed")
 
 echo "Creating VM $VMID ($NAME) on $STORAGE ..."
+# One command, so a failed disk import can't leave a VM without a disk behind.
 qm create "$VMID" --name "$NAME" --memory "$MEMORY" --cores "$CORES" --ostype l26 \
-  --net0 "virtio,bridge=$BRIDGE" --scsihw virtio-scsi-pci --agent enabled=1 --serial0 socket
-qm set "$VMID" --scsi0 "$STORAGE:0,import-from=$WORK/disk.qcow2"
-qm disk resize "$VMID" scsi0 "$DISK"
-qm set "$VMID" --ide2 "$SEED,media=cdrom" --boot order=scsi0
+  --net0 "virtio,bridge=$BRIDGE" --scsihw virtio-scsi-pci --agent enabled=1 --serial0 socket \
+  --scsi0 "$STORAGE:0,import-from=$WORK/disk.qcow2" --ide2 "$SEED,media=cdrom" --boot order=scsi0 \
+  || die "Proxmox could not create the VM on '$STORAGE'. The lines above say why. To use another storage: STORAGE=<name> bash $0"
+qm config "$VMID" | grep -q '^scsi0:' || die "VM $VMID was created without its disk. Remove it with: qm destroy $VMID --purge"
+qm disk resize "$VMID" scsi0 "$DISK" || die "could not enlarge the disk of VM $VMID. Remove it with: qm destroy $VMID --purge"
 qm start "$VMID"
 
 cat <<TEXT
 
 VM $VMID is starting.
-  Console login: ubuntu / $PASSWORD   (write this down, it is not shown again)
+  Console login: ubuntu / $PASSWORD   (this output is saved in $LOG)
   Remove later:  qm stop $VMID && qm destroy $VMID --purge && pvesm free $SEED
 
 Waiting up to $WAIT_MINUTES minutes for PrintBridge to be ready ...
