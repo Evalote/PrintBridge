@@ -142,6 +142,12 @@ def get_session_user(session_user: dict) -> dict | None:
         return dict(row) if row else None
 
 
+def get_user(user_id: int) -> dict | None:
+    with db.get_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
 def upsert_user_from_claims(provider: str, claims: dict) -> dict:
     """
     Called after a successful OIDC login with the verified ID token claims.

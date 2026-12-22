@@ -1,6 +1,7 @@
 # Making a release
 
-The downloads call the agent the **client**, because that is what people look for.
+The Windows **desktop app** (`agent/printbridge_desktop.py`) comes as an
+installer. The other downloads are single programs. They call the agent the **client**, because that is what people look for.
 
 A release puts ready-to-run programs for Windows and Linux on the
 [Releases page](https://github.com/Evalote/PrintBridge/releases). GitHub builds
@@ -39,6 +40,9 @@ pip install -r requirements.txt -r requirements-build.txt
 python scripts/build_downloads.py
 ```
 
+On Windows, first install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run
+`pip install -r requirements-desktop.txt`, for the desktop app's installer.
+
 The programs appear in `dist/`, for the system you built them on. On Linux, a
 build made with the distribution's own Python only runs on that version or newer.
 The workflow uses a portable Python to avoid that.
@@ -48,6 +52,8 @@ The workflow uses a portable Python to avoid that.
 - **Windows Server (x64):** the server starts, the agent adds a printer, installs
   a signed vendor driver and refuses unsigned ones, and a page is printed.
 - **Windows 11 (ARM):** the server starts and the agent adds a printer.
+- **Desktop app, both Windows versions:** it installs, adds a printer, opens and
+  uninstalls. Each run also has pictures of every screen, under **Artifacts**.
 - **Linux, x64 and ARM:** the same on Ubuntu 22.04 and 24.04, Debian 12 and 13,
   Rocky Linux 8 and 9, Fedora and openSUSE Leap 15.6, in containers.
 

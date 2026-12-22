@@ -5,6 +5,9 @@ dist/. Nobody needs Python to run them.
     pip install -r requirements.txt -r requirements-build.txt
     python scripts/build_downloads.py
 
+On Windows it also builds the desktop app with its installer. That needs
+requirements-desktop.txt and Inno Setup 6 (https://jrsoftware.org/isinfo.php).
+
 PyInstaller can't build for another system: Windows programs are built on
 Windows and Linux ones on Linux (.github/workflows/downloads.yml does all of them).
 """
@@ -13,6 +16,7 @@ import importlib.metadata as metadata
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -67,9 +71,36 @@ def build(program: str, description: str, script: Path, *options: str):
         check=True, cwd=ROOT)
 
 
+def build_desktop_installer():
+    """The desktop app is a folder, not a single file: it starts faster, and the
+    copy that runs as Administrator then loads nothing from a temporary folder
+    that other programs can write to. The installer puts it in Program Files."""
+    compiler = shutil.which("ISCC") or str(
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe")
+    if not Path(compiler).is_file():
+        sys.exit("Inno Setup 6 is needed to build the desktop app's installer: https://jrsoftware.org/isinfo.php")
+    assets = ROOT / "agent" / "assets"
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
+         "--onedir", "--windowed", "--name", "PrintBridge", "--icon", str(assets / "icon.ico"),
+         "--add-data", f"{assets}{os.pathsep}assets", "--collect-data", "customtkinter",
+         "--version-file", str(windows_details("PrintBridge", "PrintBridge")),
+         "--specpath", str(BUILD), "--workpath", str(BUILD), "--distpath", str(BUILD / "desktop"),
+         str(ROOT / "agent" / "printbridge_desktop.py")],
+        check=True, cwd=ROOT)
+    subprocess.run(
+        [compiler, "/Qp", f"/DVersion={__version__}", f"/DArch={ARCH}", f"/DSource={BUILD / 'desktop' / 'PrintBridge'}",
+         f"/DIcon={assets / 'icon.ico'}", f"/DLicense={ROOT / 'LICENSE'}",
+         f"/O{DIST}", f"/Fprintbridge-desktop-{__version__}-windows-{ARCH}-setup",
+         str(ROOT / "scripts" / "desktop_installer.iss")],
+        check=True, cwd=ROOT)
+
+
 def bundled_packages() -> list[str]:
-    """The packages in requirements.txt and everything they need."""
+    """The packages in the requirements files and everything they need."""
     waiting = (ROOT / "requirements.txt").read_text().split()
+    if SYSTEM == "windows":
+        waiting += (ROOT / "requirements-desktop.txt").read_text().split()
     found = {}
     while waiting:
         requirement = waiting.pop()
@@ -116,6 +147,8 @@ def main():
           "--paths", str(ROOT),
           "--add-data", f"{ROOT / 'app' / 'templates'}{os.pathsep}app/templates",
           "--add-data", f"{ROOT / 'app' / 'static'}{os.pathsep}app/static")
+    if SYSTEM == "windows":
+        build_desktop_installer()
     write_licenses()
     for file in sorted(DIST.iterdir()):
         print(f"{file.stat().st_size / 1e6:7.1f} MB  {file.relative_to(ROOT)}")

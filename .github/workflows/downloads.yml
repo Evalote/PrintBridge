@@ -1,6 +1,6 @@
 name: Downloads
 
-# Builds the agent and server as programs that run without Python, and tests
+# Builds the desktop app, agent and server as programs that run without Python, and tests
 # them on real Windows and on several Linux distributions. Started by hand with
 # "Create a draft release" ticked, it also puts them in a DRAFT release: nothing
 # is public, and no tag exists, until someone publishes that draft on GitHub.
@@ -43,7 +43,10 @@ jobs:
           architecture: ${{ matrix.arch }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements.txt -r requirements-build.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt -r requirements-desktop.txt -r requirements-build.txt
+      - name: Get Inno Setup, which makes the desktop app's installer
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.7.1 -y --no-progress }
       - run: python scripts/build_downloads.py
       - uses: actions/upload-artifact@v7
         with:
@@ -55,6 +58,22 @@ jobs:
           $server = (Get-Item dist/printbridge-server-*.exe).FullName
           $agent = (Get-Item dist/printbridge-client-*.exe).FullName
           ./scripts/smoke_downloads.ps1 -Server $server -Agent $agent
+      - name: Test the desktop app
+        run: python -m pytest -q tests/test_desktop_client.py
+      - name: Install the desktop app and add a printer with it
+        run: |
+          $server = (Get-Item dist/printbridge-server-*.exe).FullName
+          $setup = (Get-Item dist/printbridge-desktop-*-setup.exe).FullName
+          python scripts/e2e_desktop.py $setup $server screenshots
+      - name: Take pictures of the desktop app
+        run: |
+          python scripts/screenshot_desktop.py light screenshots
+          python scripts/screenshot_desktop.py dark screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: desktop-screenshots-${{ matrix.arch }}
+          path: screenshots/*.png
       - name: Install a vendor driver with the built programs
         if: matrix.arch == 'x64' # the test driver is for x64 only
         run: |
@@ -150,6 +169,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: "{windows,linux}-*"
           merge-multiple: true
       - name: Check that this version is new
         env:
@@ -174,11 +194,11 @@ jobs:
         run: |
           files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/printbridge"
           {
-            echo "## [⬇ Download the Windows client]($files-client-$VERSION-windows-x64.exe)"
+            echo "## [⬇ Download the Windows app]($files-desktop-$VERSION-windows-x64-setup.exe)"
             echo
-            echo "The client goes on each user's computer and adds their printers."
+            echo "The app goes on each user's computer and adds their printers."
             echo
-            echo "**Also for Windows:** [server]($files-server-$VERSION-windows-x64.exe)"
+            echo "**Also for Windows:** [command line client]($files-client-$VERSION-windows-x64.exe) · [server]($files-server-$VERSION-windows-x64.exe)"
             echo "**For Linux:** [client]($files-client-$VERSION-linux-x64) · [server]($files-server-$VERSION-linux-x64)"
             echo
             cat docs/DOWNLOADS.md

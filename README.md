@@ -18,6 +18,7 @@ installs vendor drivers on Windows only. Read
 - `app/driver_inspect.py` — zip unpacking and driver version detection
 - `app/templates/` — admin console, sign-in page and pairing test page
 - `agent/printbridge_agent.py` — the client agent (see [`agent/README.md`](agent/README.md))
+- `agent/printbridge_desktop.py` — the desktop app, for people who prefer a window
 - `tests/` — automated test suite
 
 ## A note on `/device` vs the agent

@@ -12,7 +12,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.rate_limit", "app.main"]
+APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.desktop_login",
+               "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):

@@ -6,7 +6,7 @@ import secrets
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request, Depends
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,6 +20,7 @@ from . import database as db
 from . import driver_inspect
 from . import driver_package
 from . import auth
+from . import desktop_login
 from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
@@ -46,6 +47,7 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 # is looser because an office can share one address, and it stops one machine
 # from trying a common password against many accounts.
 login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
+desktop_logins = desktop_login.OneTimeCodes()
 login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
 pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
 
@@ -126,6 +128,12 @@ def require_admin(request: Request) -> dict:
     return user
 
 
+def start_session(request: Request, user: dict):
+    request.session["user"] = {
+        key: user[key] for key in ("id", "email", "name", "picture", "provider", "role")
+    }
+
+
 def hash_device_key(key: str) -> str:
     # Keys are long and random, so a plain SHA-256 is enough; the slow
     # hashing used for passwords only matters for guessable secrets.
@@ -196,6 +204,11 @@ class PrintJobReport(BaseModel):
 class LocalLoginRequest(BaseModel):
     email: str
     password: str
+
+
+class DesktopSessionRequest(BaseModel):
+    code: str
+    verifier: str
 
 
 class LocalUserCreate(BaseModel):
@@ -676,9 +689,41 @@ def login_page(request: Request, error: str | None = None):
 async def auth_login(request: Request, provider: str):
     if provider not in auth.configured_providers():
         raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
+    request.session.pop("desktop", None)  # left over from an abandoned desktop sign-in
     client = auth.oauth.create_client(provider)
     redirect_uri = str(request.url_for("auth_callback", provider=provider))
     return await client.authorize_redirect(request, redirect_uri)
+
+
+# The desktop app can't show Google's or Microsoft's sign-in page itself (Google
+# refuses that), so it opens this address in the person's browser. Afterwards
+# the callback below sends a one-time code to the app, which listens on this
+# computer only (127.0.0.1), and the app trades it for a session. The code is
+# useless without the secret that `challenge` was made from.
+@app.get("/auth/desktop/{provider}")
+async def auth_desktop(
+    request: Request,
+    provider: str,
+    port: int = Query(ge=1024, le=65535),
+    challenge: str = Query(pattern=r"^[0-9a-f]{64}$"),
+):
+    if provider not in auth.configured_providers():
+        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
+    request.session["desktop"] = {"port": port, "challenge": challenge}
+    client = auth.oauth.create_client(provider)
+    redirect_uri = str(request.url_for("auth_callback", provider=provider))
+    # Always ask which account, so opening the app never signs someone in silently.
+    return await client.authorize_redirect(request, redirect_uri, prompt="select_account")
+
+
+@app.post("/auth/desktop-session")
+def auth_desktop_session(payload: DesktopSessionRequest, request: Request):
+    user_id = desktop_logins.redeem(payload.code, payload.verifier)
+    user = auth.get_user(user_id) if user_id is not None else None
+    if not user:
+        raise HTTPException(status_code=401, detail="This sign-in has expired. Try again.")
+    start_session(request, user)
+    return {"success": True}
 
 
 @app.get("/auth/callback/{provider}")
@@ -686,6 +731,7 @@ async def auth_callback(request: Request, provider: str):
     if provider not in auth.configured_providers():
         raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
 
+    desktop = request.session.pop("desktop", None)
     client = auth.oauth.create_client(provider)
     try:
         token = await client.authorize_access_token(
@@ -715,14 +761,12 @@ async def auth_callback(request: Request, provider: str):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    request.session["user"] = {
-        "id": user["id"],
-        "email": user["email"],
-        "name": user["name"],
-        "picture": user["picture"],
-        "provider": user["provider"],
-        "role": user["role"],
-    }
+    if desktop:
+        # The desktop app asked, so the app gets signed in and this browser doesn't.
+        code = desktop_logins.issue(user["id"], desktop["challenge"])
+        return RedirectResponse(url=f"http://127.0.0.1:{desktop['port']}/?code={code}")
+
+    start_session(request, user)
     return RedirectResponse(url="/")
 
 
@@ -747,15 +791,27 @@ def auth_login_local(payload: LocalLoginRequest, request: Request):
     login_address_limiter.succeeded(address)
     login_account_limiter.succeeded(account, forget_failures=True)
 
-    request.session["user"] = {
-        "id": user["id"],
-        "email": user["email"],
-        "name": user["name"],
-        "picture": user["picture"],
-        "provider": user["provider"],
-        "role": user["role"],
-    }
+    start_session(request, user)
     return {"success": True}
+
+
+# ---------- API: desktop app ----------
+
+@app.get("/api/client/info")
+def client_info():
+    """What the desktop app needs before anyone has signed in: that this is a
+    PrintBridge server, and which ways to sign in to offer."""
+    return {
+        "app": "PrintBridge",
+        "version": __version__,
+        "login_required": auth.any_auth_configured(),
+        "providers": auth.configured_providers(),
+    }
+
+
+@app.get("/api/client/me")
+def client_me(user: dict = Depends(require_login)):
+    return {"name": user["name"], "email": user["email"]}
 
 
 # ---------- API: users ----------
