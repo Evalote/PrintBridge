@@ -153,6 +153,54 @@ def test_inf_without_a_usable_version(tmp_path, line):
     assert driver_package.inf_version(path) is None
 
 
+def test_delete_removes_the_files_and_unassigns_printers(client):
+    printer, driver = printer_with(client, make_zip({"a.inf": ONE_MODEL}))
+    keep = upload(client, make_zip({"a.inf": ONE_MODEL}))  # same name, so stored as acme-2.zip
+    uploads = client.main.UPLOAD_DIR
+    assert (uploads / "acme.zip").is_file() and (uploads / "acme_extracted").is_dir()
+
+    r = client.delete(f"/api/drivers/{driver['id']}")
+    assert r.json() == {"deleted": True, "id": driver["id"], "printers_unassigned": 1}
+    assert sorted(p.name for p in uploads.iterdir()) == ["acme-2.zip", "acme-2_extracted"]
+    assert [d["id"] for d in client.get("/api/drivers").json()] == [keep["id"]]
+    left = client.get("/api/printers").json()[0]
+    assert (left["driver_id"], left["driver"], left["driver_model"]) == (None, "", None)
+    assert pair(client, printer["quick_code"])["driver_package"] is None
+    assert client.delete(f"/api/drivers/{driver['id']}").status_code == 404
+
+
+def test_delete_keeps_a_file_that_another_driver_shares(client):
+    first = upload(client, make_zip({"a.inf": ONE_MODEL}))
+    with client.main.db.get_db() as conn:
+        second = conn.execute("INSERT INTO drivers (name, filename) VALUES ('acme.zip', 'acme.zip')").lastrowid
+        no_file = conn.execute("INSERT INTO drivers (name) VALUES ('very old')").lastrowid
+    uploads = client.main.UPLOAD_DIR
+    assert client.delete(f"/api/drivers/{no_file}").status_code == 200
+    assert client.delete(f"/api/drivers/{first['id']}").status_code == 200
+    assert (uploads / "acme.zip").is_file() and (uploads / "acme_extracted").is_dir()
+    assert client.delete(f"/api/drivers/{second}").status_code == 200
+    assert list(uploads.iterdir()) == []
+
+
+def test_delete_changes_nothing_while_the_file_is_in_use(client, monkeypatch):
+    printer, driver = printer_with(client, make_zip({"a.inf": ONE_MODEL}))
+
+    def in_use(self, missing_ok=False):
+        raise PermissionError("in use")
+    monkeypatch.setattr(Path, "unlink", in_use)
+    assert client.delete(f"/api/drivers/{driver['id']}").status_code == 409
+    assert client.get("/api/printers").json()[0]["driver_id"] == driver["id"]
+
+
+def test_only_admins_delete_drivers(client):
+    driver = upload(client, b"x", "a.7z")
+    client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
+    client.main.auth.create_local_user("user@example.com", "User", "userpass1")
+    assert client.delete(f"/api/drivers/{driver['id']}").status_code == 401
+    client.post("/auth/login/local", json={"email": "user@example.com", "password": "userpass1"})
+    assert client.delete(f"/api/drivers/{driver['id']}").status_code == 403
+
+
 def test_no_driver_assigned(client):
     printer = client.post("/api/printers", json={"name": "P"}).json()
     assert pair(client, printer["quick_code"])["driver_package"] is None

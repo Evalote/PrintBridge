@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import time
 from pathlib import Path
 
@@ -397,6 +398,10 @@ def free_upload_path(filename: str) -> Path:
     return path
 
 
+def extracted_folder(filename: str) -> Path:
+    return UPLOAD_DIR / f"{Path(filename).stem}_extracted"
+
+
 @app.get("/api/drivers")
 def list_drivers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
@@ -429,7 +434,7 @@ async def upload_driver(
     inspect_filename = file.filename
 
     if file.filename.lower().endswith(".zip"):
-        extract_dir = UPLOAD_DIR / f"{dest.stem}_extracted"
+        extract_dir = extracted_folder(dest.name)
         found = driver_inspect.find_driver_in_archive(dest, extract_dir)
         if found:
             extracted_filename = found.relative_to(UPLOAD_DIR).as_posix()
@@ -478,6 +483,34 @@ async def upload_driver(
             "sha256": sha256,
             "windows_models": list(dict.fromkeys(m["name"] for m in models)),
         }
+
+
+@app.delete("/api/drivers/{driver_id}")
+def delete_driver(driver_id: int, _user: dict = Depends(require_admin)):
+    """Removes an uploaded driver and its files. Printers that used it go back to
+    having no driver assigned; computers that already installed it keep it."""
+    with db.get_db() as conn:
+        driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (driver_id,)).fetchone()
+        if not driver:
+            raise HTTPException(status_code=404, detail="Driver not found")
+        unassigned = conn.execute(
+            "UPDATE printers SET driver_id = NULL, driver = '', driver_model = NULL WHERE driver_id = ?",
+            (driver_id,)).rowcount
+        conn.execute("DELETE FROM drivers WHERE id = ?", (driver_id,))
+        filename = driver["filename"]
+        # Older versions could let two drivers share one file; keep it for the other.
+        others = {r["filename"] for r in conn.execute("SELECT filename FROM drivers WHERE filename IS NOT NULL")}
+        if filename and filename not in others:
+            try:
+                (UPLOAD_DIR / filename).unlink(missing_ok=True)
+            except OSError:
+                # Windows doesn't delete a file that is being downloaded. Raising
+                # also undoes the database changes above.
+                raise HTTPException(status_code=409, detail="The file is in use right now; try again in a moment")
+            folder = extracted_folder(filename)
+            if filename.lower().endswith(".zip") and folder not in {extracted_folder(o) for o in others}:
+                shutil.rmtree(folder, ignore_errors=True)
+        return {"deleted": True, "id": driver_id, "printers_unassigned": unassigned}
 
 
 # ---------- API: pairing ----------

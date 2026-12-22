@@ -152,7 +152,7 @@ or driver file inside it is inspected instead.
   filename itself (e.g. `hp_upd_7.2.0.exe` → `7.2.0`), so treat it as a
   guess.
 
-The Drivers table's "Detected via" column tells you which method found it.
+The Drivers table shows which method found it, under the version.
 
 Each printer on the Printers page has a **Driver** dropdown listing every
 uploaded driver — pick one to associate it with that printer, or "No driver
