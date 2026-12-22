@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PrintBridge — Sign in</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+</head>
+<body class="simple-page" style="display:flex; align-items:center; justify-content:center; min-height:100vh">
+  <div class="card" style="max-width:360px; width:100%; text-align:center; padding:32px 28px">
+    <div style="width:40px; height:40px; border-radius:10px; background:var(--accent); color:#0E1113;
+                display:flex; align-items:center; justify-content:center; margin:0 auto 16px; font-size:20px">
+      <i class="ti ti-printer"></i>
+    </div>
+    <h1 style="margin-bottom:4px">Sign in to PrintBridge</h1>
+    <p class="sub" style="margin-bottom:24px">Use your organization account to continue.</p>
+
+    {% if error %}
+    <div class="card" style="background:rgba(226,75,74,0.1); border-color:#E24B4A; margin-bottom:16px; padding:10px 14px">
+      <p style="margin:0; font-size:13px; color:#E24B4A">Sign-in didn't complete ({{ error }}). This usually just means the link expired — try again.</p>
+    </div>
+    {% endif %}
+
+    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom: {{ '16' if providers else '0' }}px">
+      {% if "google" in providers %}
+      <a href="/auth/login/google" style="text-decoration:none">
+        <button class="secondary icon-btn" style="width:100%; justify-content:center; padding:10px">
+          <i class="ti ti-brand-google"></i> Sign in with Google
+        </button>
+      </a>
+      {% endif %}
+      {% if "microsoft" in providers %}
+      <a href="/auth/login/microsoft" style="text-decoration:none">
+        <button class="secondary icon-btn" style="width:100%; justify-content:center; padding:10px">
+          <i class="ti ti-brand-windows"></i> Sign in with Microsoft
+        </button>
+      </a>
+      {% endif %}
+    </div>
+
+    {% if providers %}
+    <div style="display:flex; align-items:center; gap:10px; margin: 4px 0 16px; color:var(--text-muted); font-size:12px">
+      <div style="flex:1; height:1px; background:var(--border)"></div>
+      or
+      <div style="flex:1; height:1px; background:var(--border)"></div>
+    </div>
+    {% endif %}
+
+    <form onsubmit="return doLocalLogin(event)" style="display:flex; flex-direction:column; gap:8px; text-align:left">
+      <input type="email" id="login-email" placeholder="Email" required>
+      <input type="password" id="login-password" placeholder="Password" required>
+      <button type="submit" style="margin-top:2px">Sign in</button>
+      <p class="hint" id="login-error" style="display:none; color:#E24B4A; margin:0"></p>
+    </form>
+  </div>
+
+  <script>
+    async function doLocalLogin(e) {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value;
+      const password = document.getElementById('login-password').value;
+      const errorEl = document.getElementById('login-error');
+      errorEl.style.display = 'none';
+
+      const res = await fetch('/auth/login/local', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email, password})
+      });
+
+      if (res.ok) {
+        window.location.href = '/';
+      } else {
+        const err = await res.json();
+        errorEl.textContent = err.detail || 'Sign-in failed.';
+        errorEl.style.display = 'block';
+      }
+      return false;
+    }
+  </script>
+</body>
+</html>

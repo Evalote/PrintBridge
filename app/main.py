@@ -1,18 +1,31 @@
+import os
+import secrets
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request, Depends
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
+from authlib.integrations.base_client.errors import OAuthError
 
 from . import database as db
 from . import driver_inspect
+from . import auth
 
 BASE_DIR = Path(__file__).parent
 
 app = FastAPI(title="PrintBridge (prototype)")
+
+# SESSION_SECRET_KEY should be set explicitly in any real deployment so
+# logins survive a server restart — see auth.py for details. Falling back
+# to a random key here means the app still works out of the box, just with
+# everyone logged out any time the process restarts.
+session_secret = os.environ.get("SESSION_SECRET_KEY") or secrets.token_hex(32)
+app.add_middleware(SessionMiddleware, secret_key=session_secret)
+
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
@@ -23,6 +36,37 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 @app.on_event("startup")
 def on_startup():
     db.init_db()
+
+
+def current_user(request: Request) -> dict | None:
+    return request.session.get("user")
+
+
+def require_login(request: Request) -> dict:
+    """FastAPI dependency for protecting API routes. If no auth method is
+    set up at all — no SSO provider configured, and no local account
+    created — access stays open (matches how this always worked, so a
+    fresh install isn't locked out before anyone's set up a login method).
+    Once EITHER an SSO provider or a local account exists, this enforces a
+    real session. Returns a normal 401 JSON response when unauthenticated —
+    NOT a redirect, since a redirect here would hand fetch() calls an HTML
+    login page where JSON was expected."""
+    if not auth.any_auth_configured():
+        return {"email": None, "name": "Open access (no login configured)", "role": "admin"}
+    user = current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not logged in")
+    return user
+
+
+def require_admin(request: Request) -> dict:
+    """Like require_login, but also requires the 'admin' role — for routes
+    that change data (printers, drivers, user management) rather than just
+    reading it. Regular users can view everything but not modify anything."""
+    user = require_login(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
 
 
 # ---------- Pydantic models ----------
@@ -59,10 +103,26 @@ class PrintJobReport(BaseModel):
     completed_at: float | None = None
 
 
+class LocalLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class LocalUserCreate(BaseModel):
+    email: str
+    name: str = ""
+    password: str
+    role: str = "user"
+
+
+class RoleUpdate(BaseModel):
+    role: str
+
+
 # ---------- API: printers ----------
 
 @app.get("/api/printers")
-def list_printers():
+def list_printers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute(
             """SELECT p.*, d.name AS assigned_driver_name, d.version AS assigned_driver_version
@@ -74,7 +134,7 @@ def list_printers():
 
 
 @app.post("/api/printers")
-def create_printer(payload: PrinterCreate):
+def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         code = db.generate_code()
         cur = conn.execute(
@@ -85,7 +145,7 @@ def create_printer(payload: PrinterCreate):
 
 
 @app.patch("/api/printers/{printer_id}")
-def update_printer(printer_id: int, payload: PrinterUpdate):
+def update_printer(printer_id: int, payload: PrinterUpdate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         existing = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not existing:
@@ -108,7 +168,7 @@ def update_printer(printer_id: int, payload: PrinterUpdate):
 
 
 @app.delete("/api/printers/{printer_id}")
-def delete_printer(printer_id: int):
+def delete_printer(printer_id: int, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         existing = conn.execute("SELECT id FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not existing:
@@ -126,7 +186,7 @@ def delete_printer(printer_id: int):
 
 
 @app.post("/api/printers/{printer_id}/regenerate-code")
-def regenerate_code(printer_id: int):
+def regenerate_code(printer_id: int, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         printer = conn.execute("SELECT id FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not printer:
@@ -137,7 +197,7 @@ def regenerate_code(printer_id: int):
 
 
 @app.post("/api/printers/{printer_id}/driver")
-def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate):
+def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         printer = conn.execute("SELECT id FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not printer:
@@ -166,7 +226,7 @@ def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate):
 # ---------- API: drivers ----------
 
 @app.get("/api/drivers")
-def list_drivers():
+def list_drivers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM drivers ORDER BY id").fetchall()
         return [dict(r) for r in rows]
@@ -177,24 +237,47 @@ async def upload_driver(
     vendor: str = Form(...),
     version: str = Form(""),
     file: UploadFile = File(...),
+    _user: dict = Depends(require_admin),
 ):
+    # Strip any directory components a client put in the filename — otherwise
+    # "../../x" would write outside the uploads folder (path traversal).
+    safe_name = Path((file.filename or "").replace("\\", "/")).name
+    if not safe_name:
+        raise HTTPException(status_code=422, detail="Invalid filename")
+    file.filename = safe_name
     dest = UPLOAD_DIR / file.filename
     contents = await file.read()
     dest.write_bytes(contents)
+
+    # If this is a zip (which is how most real vendor driver downloads
+    # arrive — an installer plus support files, not a bare .exe/.ppd),
+    # unpack it and figure out which file inside is actually the driver.
+    extracted_filename = None
+    inspect_path = dest
+    inspect_filename = file.filename
+
+    if file.filename.lower().endswith(".zip"):
+        extract_dir = UPLOAD_DIR / f"{dest.stem}_extracted"
+        found = driver_inspect.find_driver_in_archive(dest, extract_dir)
+        if found:
+            extracted_filename = str(found.relative_to(UPLOAD_DIR))
+            inspect_path = found
+            inspect_filename = found.name
 
     detection_method = "manual"
     if version.strip():
         # User supplied a version explicitly — trust it, skip detection.
         final_version = version.strip()
     else:
-        detected = driver_inspect.detect_version(dest, file.filename)
+        detected = driver_inspect.detect_version(inspect_path, inspect_filename)
         final_version = detected["version"] or ""
         detection_method = detected["method"]
 
     with db.get_db() as conn:
         cur = conn.execute(
-            "INSERT INTO drivers (name, vendor, version, filename, detection_method, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (file.filename, vendor, final_version, file.filename, detection_method, time.time()),
+            """INSERT INTO drivers (name, vendor, version, filename, detection_method, extracted_filename, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (file.filename, vendor, final_version, file.filename, detection_method, extracted_filename, time.time()),
         )
         return {
             "id": cur.lastrowid,
@@ -202,6 +285,7 @@ async def upload_driver(
             "vendor": vendor,
             "version": final_version,
             "detection_method": detection_method,
+            "extracted_filename": extracted_filename,
         }
 
 
@@ -267,7 +351,7 @@ def report_print_job(payload: PrintJobReport):
 
 
 @app.get("/api/print-jobs")
-def list_print_jobs(limit: int = 50):
+def list_print_jobs(limit: int = 50, _user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute(
             """SELECT j.*, p.name AS printer_name, d.name AS device_name
@@ -282,7 +366,7 @@ def list_print_jobs(limit: int = 50):
 
 
 @app.get("/api/print-jobs/summary")
-def print_jobs_summary():
+def print_jobs_summary(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         total = conn.execute("SELECT COUNT(*) AS c FROM print_jobs").fetchone()["c"]
         by_printer = conn.execute(
@@ -298,7 +382,7 @@ def print_jobs_summary():
 # ---------- API: devices ----------
 
 @app.get("/api/devices")
-def list_devices():
+def list_devices(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM devices ORDER BY id").fetchall()
         result = []
@@ -317,9 +401,155 @@ def list_devices():
 
 @app.get("/", response_class=HTMLResponse)
 def admin_page(request: Request):
-    return templates.TemplateResponse(request, "admin.html")
+    if auth.any_auth_configured() and not current_user(request):
+        return RedirectResponse(url="/login")
+    user = current_user(request)
+    # If we got here without redirecting, either nothing's configured yet
+    # (treat as admin — matches the open-access behavior everywhere else)
+    # or there's a real logged-in user whose role we use as-is.
+    effective_role = user["role"] if user else "admin"
+    return templates.TemplateResponse(request, "admin.html", {
+        "user": user,
+        "user_role": effective_role,
+        "providers": auth.configured_providers(),
+    })
 
 
 @app.get("/device", response_class=HTMLResponse)
 def device_page(request: Request):
     return templates.TemplateResponse(request, "device.html")
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, error: str | None = None):
+    if current_user(request):
+        return RedirectResponse(url="/")
+    return templates.TemplateResponse(request, "login.html", {
+        "providers": auth.configured_providers(),
+        "error": error,
+    })
+
+
+@app.get("/auth/login/{provider}")
+async def auth_login(request: Request, provider: str):
+    if provider not in auth.configured_providers():
+        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
+    client = auth.oauth.create_client(provider)
+    redirect_uri = str(request.url_for("auth_callback", provider=provider))
+    return await client.authorize_redirect(request, redirect_uri)
+
+
+@app.get("/auth/callback/{provider}")
+async def auth_callback(request: Request, provider: str):
+    if provider not in auth.configured_providers():
+        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
+
+    client = auth.oauth.create_client(provider)
+    try:
+        token = await client.authorize_access_token(request)
+    except OAuthError as e:
+        # Covers CSRF state mismatches, expired/reused authorization codes,
+        # and similar — anything where the callback doesn't check out
+        # cleanly. Send back to login with a plain-language reason rather
+        # than a raw 500/traceback.
+        return RedirectResponse(url=f"/login?error={e.error}")
+
+    claims = token.get("userinfo")
+    if not claims:
+        # authlib only sets `userinfo` after validating the ID token (signature,
+        # issuer, audience, nonce). If it's absent, fail closed rather than
+        # trusting an unvalidated token.
+        return RedirectResponse(url="/login?error=missing_id_token")
+
+    try:
+        user = auth.upsert_user_from_claims(provider, claims)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    request.session["user"] = {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user["name"],
+        "picture": user["picture"],
+        "provider": user["provider"],
+        "role": user["role"],
+    }
+    return RedirectResponse(url="/")
+
+
+@app.get("/auth/logout")
+def auth_logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/login")
+
+
+@app.post("/auth/login/local")
+def auth_login_local(payload: LocalLoginRequest, request: Request):
+    user = auth.verify_local_login(payload.email, payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+
+    request.session["user"] = {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user["name"],
+        "picture": user["picture"],
+        "provider": user["provider"],
+        "role": user["role"],
+    }
+    return {"success": True}
+
+
+# ---------- API: users ----------
+
+@app.get("/api/users")
+def list_users(_user: dict = Depends(require_admin)):
+    with db.get_db() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY last_login_at DESC").fetchall()
+        users = []
+        for r in rows:
+            user = dict(r)
+            user.pop("password_hash", None)
+            users.append(user)
+        return users
+
+
+@app.post("/api/users")
+def create_user(payload: LocalUserCreate, _user: dict = Depends(require_admin)):
+    # require_admin already handles the "open until something's configured"
+    # bootstrap case — before any auth method exists, this creates the
+    # first admin account freely (and forces role=admin regardless of what
+    # was requested); afterward, only an existing admin can create more
+    # accounts, and can choose their role.
+    try:
+        user = auth.create_local_user(payload.email, payload.name, payload.password, payload.role)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    user.pop("password_hash", None)
+    return user
+
+
+@app.delete("/api/users/{user_id}")
+def delete_user(user_id: int, _user: dict = Depends(require_admin)):
+    with db.get_db() as conn:
+        existing = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if existing["role"] == "admin":
+            admin_count = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
+            if admin_count <= 1:
+                raise HTTPException(status_code=400, detail="Can't remove the last admin — promote someone else first")
+
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return {"deleted": True, "id": user_id}
+
+
+@app.post("/api/users/{user_id}/role")
+def update_user_role(user_id: int, payload: RoleUpdate, _user: dict = Depends(require_admin)):
+    try:
+        user = auth.set_user_role(user_id, payload.role)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    user.pop("password_hash", None)
+    return user

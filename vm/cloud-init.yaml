@@ -1,0 +1,11 @@
+#cloud-config
+# Disposable Linux test VM that mirrors a "client" machine (CUPS installed).
+#   multipass launch 24.04 --name pb-client --cpus 2 --memory 2G --cloud-init vm/cloud-init.yaml
+#   multipass mount . pb-client:/home/ubuntu/printbridge
+#   multipass exec pb-client -- bash -lc 'cd printbridge && make setup && make test && make e2e-cups'
+#   multipass delete --purge pb-client        # throw it away
+packages: [cups, python3-venv, python3-pip, curl, make]
+runcmd:
+  - cupsctl FileDevice=yes
+  - systemctl enable --now cups
+  - usermod -aG lpadmin ubuntu
