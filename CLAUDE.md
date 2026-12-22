@@ -31,7 +31,7 @@ Explain commands for newcomers, prefer one-word entry points
 - SSO never joins or takes over an account with the same email (`EmailAlreadyUsed`): the email claim isn't proof of identity.
 - Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
-- `__version__` is in both `app/__init__.py` and the agent; keep them equal. Pushing a `v*` tag builds a draft release; publishing it is the owner's decision (`docs/RELEASING.md`).
+- `__version__` is in both `app/__init__.py` and the agent; keep them equal. Running the Downloads workflow with "Create a draft release" ticked makes a draft; publishing it is the owner's decision (`docs/RELEASING.md`).
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).
 
 ## Gotchas

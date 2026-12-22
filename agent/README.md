@@ -1,6 +1,7 @@
 # PrintBridge agent
 
-A real command-line client agent. It redeems a pairing code against your
+A real command-line client agent. Its downloadable version is called the
+**PrintBridge client**. It redeems a pairing code against your
 PrintBridge server and actually installs the assigned printer(s) on this
 machine. The server's `/device` page can only test pairing, because a browser
 can't install printers.

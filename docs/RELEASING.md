@@ -1,24 +1,24 @@
 # Making a release
 
+The downloads call the agent the **client**, because that is what people look for.
+
 A release puts ready-to-run programs for Windows and Linux on the
 [Releases page](https://github.com/Evalote/PrintBridge/releases). GitHub builds
 and tests them; you decide when they become public.
 
 1. Set the new number in `app/__init__.py` and in `agent/printbridge_agent.py`
    (`__version__`, the same in both), and merge that to `main`.
-2. Tag it, with a `v` in front:
-
-   ```bash
-   git tag v0.1.0 origin/main
-   git push origin v0.1.0
-   ```
-
-3. Wait for the **Downloads** workflow. It builds everything, tests it, and
-   creates a **draft** release that only maintainers can see. If any test
-   fails, there is no draft.
-4. Open the draft, read the notes, and press **Publish release**. That also
-   publishes the Docker image with the same number, such as
-   `ghcr.io/evalote/printbridge:0.1.0`.
+2. On GitHub, open **Actions**, then
+   [**Downloads**](https://github.com/Evalote/PrintBridge/actions/workflows/downloads.yml).
+   Press **Run workflow**, tick **Create a draft release**, and press the green
+   **Run workflow** button.
+3. Wait about 5 minutes. The workflow builds everything, tests it, and creates a
+   **draft** release that only maintainers can see. If any test fails, there is
+   no draft.
+4. Open the draft on the [Releases page](https://github.com/Evalote/PrintBridge/releases),
+   try the programs, and press **Publish release**. That makes them public,
+   creates the tag (such as `v0.1.0`), and publishes the Docker image with the
+   same number, such as `ghcr.io/evalote/printbridge:0.1.0`.
 
 Never replace the files of a published release. Fix the problem and publish the
 next number.
