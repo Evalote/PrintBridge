@@ -6,6 +6,31 @@ PrintBridge server and actually installs the assigned printer(s) on this
 machine. The server's `/device` page can only test pairing, because a browser
 can't install printers.
 
+## The desktop app
+
+`printbridge_desktop.py` is the same client with a window. On Windows, use the
+installer from the [downloads](../docs/DOWNLOADS.md). To run it from this folder:
+
+```bash
+pip install -r requirements-desktop.txt
+python agent/printbridge_desktop.py
+```
+
+- **First start:** type the server's address. It is remembered for this user.
+- **Every start:** sign in with a PrintBridge account, or with Google or Microsoft
+  if the server offers it. That opens your browser. Closing the app signs you
+  out. A server without accounts needs no sign-in.
+- **Your printers:** the PrintBridge printers on this computer, also ones added with
+  the command line client.
+- **Add a printer:** type a quick code. The app itself has no administrator
+  rights: it starts a second copy for this step, and Windows asks for permission.
+  If the driver's publisher needs approval, a box asks about it.
+
+The app doesn't report print jobs and never removes printers or drivers. Signing
+in protects the app, not the pairing: anyone with a quick code can still use the
+command line client, which needs no account. On Linux it adds printers with your
+own rights, so you need to be in the `lpadmin` group. It is untested on macOS.
+
 ## How installation actually works
 
 On **Linux and macOS** the agent uses CUPS's `lpadmin` and tries two

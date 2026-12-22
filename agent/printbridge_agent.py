@@ -36,6 +36,9 @@ __version__ = "0.1.0"
 # True in the downloadable program, which carries its own copy of Python.
 PACKAGED = getattr(sys, "frozen", False)
 
+# Keeps Windows tools from flashing a console window when the desktop app runs this.
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 # Where Linux distributions keep the list of trusted HTTPS certificate issuers.
 CA_BUNDLES = (
     "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch
@@ -109,7 +112,8 @@ def _restrict_windows_folder(folder: Path):
     those accounts' fixed IDs, so this works in every Windows language."""
     for args in (["/setowner", "*S-1-5-32-544"],
                  ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]):
-        subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True, timeout=15)
+        subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True, timeout=15,
+                       creationflags=HIDDEN)
 
 
 def save_key(server: str, key: str):
@@ -242,7 +246,7 @@ Get-WinEvent -FilterHashtable @{{LogName='Microsoft-Windows-PrintService/Operati
     try:
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=15, creationflags=HIDDEN,
         )
     except FileNotFoundError:
         return []
@@ -415,6 +419,7 @@ try {{
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
             capture_output=True, text=True, timeout=180,  # the first use of a driver can be slow
+            creationflags=HIDDEN,
         )
     except FileNotFoundError:
         print("  PowerShell not found — this needs to run on Windows.")
@@ -570,14 +575,17 @@ def publisher(catalog: Path, action: str = "read") -> str:
     return result.stdout.strip()
 
 
-def publisher_is_approved(name: str, approved: str | None) -> bool:
-    if approved is not None:
-        return approved == name
+def ask_about_publisher(name: str) -> bool:
+    """Asks in the terminal. The desktop app replaces this with a message box."""
     if not (sys.stdin and sys.stdin.isatty()):
         return False
     print(f"  This driver is signed by: {name}")
     print("  Windows needs your approval to install a driver from this publisher.")
     return input("  Install it? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def publisher_is_approved(name: str, approved: str | None) -> bool:
+    return approved == name if approved is not None else ask_about_publisher(name)
 
 
 def add_driver(inf: Path, approved: str | None):
@@ -656,7 +664,7 @@ def unpack_package(archive: Path, dest: Path):
 def run_windows(command: list[str], timeout: int, **kwargs) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(command, capture_output=True, text=True, errors="replace",
-                              timeout=timeout, **kwargs)
+                              timeout=timeout, creationflags=HIDDEN, **kwargs)
     except subprocess.TimeoutExpired:
         raise DriverError("Windows took too long to install the driver")
     except OSError as e:

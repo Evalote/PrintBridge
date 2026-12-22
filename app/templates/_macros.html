@@ -13,16 +13,17 @@
 
 {% macro connect_steps() %}
 <ol class="steps">
-  <li><strong>Download the PrintBridge client</strong>
-    On the computer that needs a printer, get it for Windows or Linux from the
+  <li><strong>Download PrintBridge</strong>
+    On the computer that needs a printer, get the Windows app or the Linux client from the
     <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener">downloads page</a>.</li>
   <li><strong>Run it and enter this server's address</strong>
     <div class="copy-row mono"><span class="server-address">{{ request.base_url }}</span>
       <button onclick="copyServerAddress(this)" title="Copy the address">{{ icon('copy') }}</button></div></li>
   <li><strong>Enter a printer's quick code</strong>
-    Copy it from the <a href="#printers">Printers</a> page.</li>
+    Copy it from the <a href="#printers">Printers</a> page. The Windows app asks people to sign in first;
+    create their accounts under <a href="#users">Users</a>.</li>
 </ol>
-<p class="hint" style="margin-top:0">To count print jobs here too, start the client with <code>--watch-jobs</code> and leave it running.</p>
+<p class="hint" style="margin-top:0">To count print jobs here too, use the command line client with <code>--watch-jobs</code> and leave it running.</p>
 {% endmacro %}
 
 {% macro sso_page(id, name, brand_icon, configured, setup) %}

@@ -17,15 +17,17 @@ Explain commands for newcomers, prefer one-word entry points
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
+- `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers
 - `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
-- `/api/pair`, `/device`, `/login`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
+- `/api/pair`, `/api/client/info`, `/device`, `/login`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
 - `POST /api/print-jobs` and `GET /api/agent/drivers/{id}` need the computer's own key (`require_device`). `/api/pair` gives it out once and only its hash is stored: never return `key_hash`, and use `require_device` for any other agent route.
 - Login is enforced only once an auth method exists (SSO env vars OR ≥1 user row); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin.
 - Never return `password_hash`. Secrets (`*_CLIENT_SECRET`, `SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
+- The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision).
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
 - SSO never joins or takes over an account with the same email (`EmailAlreadyUsed`): the email claim isn't proof of identity.
