@@ -19,7 +19,7 @@ Explain commands for newcomers, prefer one-word entry points
 - `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
-- `/api/pair`, `POST /api/print-jobs`, `/device`, `/login` are intentionally unauthenticated (agent has no human login). Everything else: reads `require_login`, writes `require_admin`.
+- `/api/pair`, `POST /api/print-jobs`, `/device`, `/login`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
 - Login is enforced only once an auth method exists (SSO env vars OR ≥1 user row); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin.
 - Never return `password_hash`. Secrets (`*_CLIENT_SECRET`, `SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
@@ -37,4 +37,4 @@ Explain commands for newcomers, prefer one-word entry points
 - Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
 
 ## More
-`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test + VM workflow) · `docs/CONNECTIONS.md` (MCP/tools) · `SSO_SETUP.md` · `TRUENAS.md`
+`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test + VM workflow) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`
