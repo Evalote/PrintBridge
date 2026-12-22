@@ -104,7 +104,7 @@ def main():
         assert "doesn't trust its publisher" in out, "a package from an unknown publisher was accepted"
         # Trust the test's certificate, as an administrator would a vendor's.
         for store in ("Root", "TrustedPublisher"):
-            powershell(f"Import-Certificate '{folder}.cer' -CertStoreLocation Cert:\\LocalMachine\\{store}")
+            subprocess.run(["certutil", "-addstore", store, f"{folder}.cer"], check=True, capture_output=True)
 
         gpd = (folder / "pbtest.gpd").read_bytes()
         out = add_and_run("Changed", package(folder, {"pbtest.gpd": gpd + b"\r\n*% changed\r\n"}))
