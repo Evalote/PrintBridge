@@ -64,14 +64,16 @@ Automatic, on each change: the whole path on a disposable GitHub Windows machine
 (`.github/workflows/windows-driver.yml`) with a small test driver and a stand-in printer. It
 checks that a signed package installs and prints, and that altered, unsigned or untrusted ones are refused.
 
+That machine runs Windows Server in a test-signing mode, so an office PC may be stricter.
+
 **Needs a real Windows PC and printer:**
 - [ ] A real vendor package (HP, Brother, Canon…) installs, and paper comes out right.
 - [ ] Vendor features work: trays, stapling, two-sided.
 - [ ] **GUESS:** for `ipp://` printers the agent sends vendor output to port 9100 on the same
       address. Common, but it can be switched off on the printer.
 - [ ] **GUESS:** most vendor packages are signed through Microsoft and install without extra steps.
-      One signed only by the vendor is refused until an admin adds that vendor's certificate to
-      Trusted Publishers on the computer.
+      One from a publisher the computer doesn't trust is refused (tested). An admin would then
+      have to trust that vendor's certificate on the computer first.
 - [ ] **GUESS:** with Windows protected print mode on, vendor drivers are blocked and the agent
       falls back to the standard driver.
 - [ ] ARM64 Windows. Only x64 is tested.
