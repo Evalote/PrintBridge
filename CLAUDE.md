@@ -15,6 +15,7 @@ Explain commands for newcomers, prefer one-word entry points
 - `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` OIDC + local users + roles
 - `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/rate_limit.py` failed-attempt limits
 - `app/templates/*.html`, `app/static/style.css` — Jinja admin UI (vanilla JS, 4 s auto-refresh)
+- `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
 - `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
 
@@ -30,6 +31,7 @@ Explain commands for newcomers, prefer one-word entry points
 - SSO never joins or takes over an account with the same email (`EmailAlreadyUsed`): the email claim isn't proof of identity.
 - Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
+- `__version__` is in both `app/__init__.py` and the agent; keep them equal. Pushing a `v*` tag builds a draft release; publishing it is the owner's decision (`docs/RELEASING.md`).
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).
 
 ## Gotchas
@@ -39,4 +41,4 @@ Explain commands for newcomers, prefer one-word entry points
 - Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
 
 ## More
-`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`
+`docs/RELEASING.md` (versions, downloads) · `docs/DOWNLOADS.md` (also the release notes) · `docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`

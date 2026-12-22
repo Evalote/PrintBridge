@@ -10,3 +10,5 @@ data/
 .venv/
 .devdata/
 .pytest_cache/
+build/
+dist/

@@ -8,6 +8,7 @@ Layers, fastest first:
 3. **Real CUPS** — `make e2e-cups` on the test VM or another Linux machine: the real agent installs a virtual IPP printer, prints a page and reports the job.
 4. **Test VM** — [`TEST_VM.md`](TEST_VM.md): the Docker build of any branch, plus virtual printers other computers can print to.
 5. **Windows** — a Windows PC against the test VM, in an Administrator prompt: `python agent\printbridge_agent.py --server http://<vm-ip>:8000 --code CODE`.
+6. **Downloadable programs** — the **Downloads** workflow builds them and tests them on Windows and eight Linux distributions; see [`RELEASING.md`](RELEASING.md).
 
 Merging to `main` publishes the `:latest` Docker image, so test the branch on the VM first.
 Every published image is also tagged with its full commit hash.

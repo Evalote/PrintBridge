@@ -66,3 +66,25 @@ def test_agent_against_running_server(client, live_url, key_path, monkeypatch, c
     assert stop.value.code == 1
     assert client.get("/api/print-jobs/summary").json()["total"] == 1
     assert "no longer accepts this computer" in capsys.readouterr().out
+
+
+def test_silent_printer_falls_back_to_a_raw_queue(monkeypatch, capsys):
+    """lpadmin waits for a printer that is switched off; that used to crash the agent."""
+    def lpadmin(command, **kwargs):
+        if "everywhere" in command:
+            raise agent.subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return agent.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(agent.shutil, "which", lambda name: name)
+    monkeypatch.setattr(agent.subprocess, "run", lpadmin)
+    assert agent.install_linux_or_mac("P", "ipp://192.0.2.1/ipp/print") == "P"
+    assert "no answer" in capsys.readouterr().out
+
+
+def test_slow_windows_is_reported_instead_of_crashing(monkeypatch, capsys):
+    def powershell(command, **kwargs):
+        raise agent.subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(agent.subprocess, "run", powershell)
+    assert agent.install_windows("P", "ipp://192.0.2.1/ipp/print") is None
+    assert "took more than" in capsys.readouterr().out

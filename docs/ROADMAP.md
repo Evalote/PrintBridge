@@ -5,5 +5,5 @@
 4. **OEM driver install**: works on Windows, needs a try with a real vendor package and printer. Mac and Linux are designed, not built. See `docs/VENDOR_DRIVERS.md`.
 5. **Real SSO** test against Google and Entra; enforce a domain allow-list (`org_domain` is stored but not enforced); let a signed-in person link Google or Microsoft to their existing account (a matching email is refused today).
 6. Hardening: CSRF for cookie-auth mutations; HTTPS/reverse-proxy guide.
-7. Per-user/group printer access; persistent agent service/installer (.exe/.msi); browser extension.
+7. Per-user/group printer access; persistent agent service and installer (.msi, .deb, .rpm; single-file programs exist, see `docs/RELEASING.md`); a code-signing certificate for Windows; browser extension.
 8. Open-source readiness: issue templates, private vulnerability reporting, move `@app.on_event` → lifespan, `.dict()` → `.model_dump()`, Alembic if schema outgrows `_add_missing_columns`.

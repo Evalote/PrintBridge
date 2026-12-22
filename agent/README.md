@@ -30,7 +30,8 @@ Both need the printer's network address to be set in the admin console
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.10+, or the [downloadable program](../docs/DOWNLOADS.md), which
+  doesn't need it
 - **Linux**: CUPS installed (`sudo apt install cups cups-client` on
   Debian/Ubuntu; usually already installed on desktop distros). Your user
   needs to be in the `lpadmin` group, or you'll need `sudo`.
@@ -46,6 +47,8 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
 - `--server` — wherever your PrintBridge server is running (the admin
   console's address)
 - `--code` — a printer's permanent quick code, copied from the admin console
+- Without `--server` or `--code`, the agent asks for them
+- `--version` — show the agent's version and stop
 - `--device-name` — optional; defaults to this machine's hostname
 - `--watch-jobs` — optional; keep running after installation and report
   completed print jobs to the server, until you press Ctrl+C
