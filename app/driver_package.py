@@ -1,0 +1,146 @@
+"""
+Works out what a Windows driver package can install, by reading its .inf files.
+
+Windows installs a printer driver by the exact name its .inf declares (for
+example "HP Universal Printing PCL 6"), separately for each processor type. An
+uploaded package often declares many names, so the server lists them at upload
+time and an admin picks one. Nothing in the package is ever executed here.
+
+Format reference: Microsoft Learn, "INF Manufacturer section" and "INF Models
+section". Operating system version limits in an .inf are not evaluated: if a
+driver needs a newer Windows, Windows refuses it and the agent falls back.
+"""
+
+import hashlib
+import re
+import zipfile
+from pathlib import Path, PurePosixPath
+
+PRINTER_CLASS_GUID = "{4d36e979-e325-11ce-bfc1-08002be10318}"
+MAX_INF_BYTES = 8 * 1024 * 1024
+MAX_INF_FILES = 200
+
+# An .inf section with no processor type only applies to 32-bit x86.
+ARCHITECTURES = {"ntamd64": "x64", "ntarm64": "arm64", "ntx86": "x86", "nt": "x86", "": "x86"}
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def is_safe_member(name: str) -> bool:
+    """True if a zip entry stays inside the folder it is extracted to."""
+    path = PurePosixPath(name.replace("\\", "/"))
+    return not path.is_absolute() and ".." not in path.parts and ":" not in name
+
+
+def windows_models(zip_path: Path) -> list[dict]:
+    """[{"name": driver name, "arch": "x64"|"arm64"|"x86", "inf": path in zip}, ...]
+    Empty when the file isn't a zip or holds no Windows printer driver."""
+    models = []
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            entries = zf.infolist()
+            if not all(is_safe_member(e.filename) for e in entries):
+                return []
+            infs = [e for e in entries
+                    if e.filename.lower().endswith(".inf") and e.file_size <= MAX_INF_BYTES]
+            for entry in infs[:MAX_INF_FILES]:
+                for name, arch in parse_inf(_decode(zf.read(entry))):
+                    models.append({"name": name, "arch": arch, "inf": entry.filename})
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, ValueError):
+        return []  # damaged, password-protected or unsupported compression
+    return models
+
+
+def _decode(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def parse_inf(text: str) -> list[tuple[str, str]]:
+    """Returns the (driver name, architecture) pairs a printer .inf declares."""
+    sections = _sections(text)
+    version = dict(_key_value(line) for line in sections.get("version", []))
+    is_printer = (version.get("class", "").strip('"').lower() == "printer"
+                  or version.get("classguid", "").strip('"').lower() == PRINTER_CLASS_GUID)
+    if not is_printer:
+        return []
+
+    strings = {}
+    for section, lines in sections.items():
+        # Plain [Strings] wins over translated ones such as [Strings.0407].
+        if section == "strings" or section.startswith("strings."):
+            for key, value in map(_key_value, lines):
+                if section == "strings" or key not in strings:
+                    strings[key] = _unquote(value)
+
+    def expand(value: str) -> str:
+        return re.sub(r"%([^%]+)%", lambda m: strings.get(m.group(1).strip().lower(), m.group(0)), value)
+
+    found = {}  # a dict keeps the order and drops duplicates
+    for line in sections.get("manufacturer", []):
+        _key, value = _key_value(line)
+        base, *decorations = [part.strip() for part in (value or line).split(",")]
+        for decoration in decorations or [""]:
+            arch = ARCHITECTURES.get(decoration.lower().split(".")[0])
+            if not arch:
+                continue
+            section = _unquote(expand(base)) + (f".{decoration}" if decoration else "")
+            for model_line in sections.get(section.lower(), []):
+                name = _unquote(expand(_split_key(model_line)[0])).strip()
+                if name and name.isprintable():
+                    found[(name, arch)] = None
+    return list(found)
+
+
+def _sections(text: str) -> dict[str, list[str]]:
+    sections, current = {}, None
+    for line in re.sub(r"\\[ \t]*\r?\n", "", text).splitlines():
+        line = _strip_comment(line).strip()
+        if line.startswith("[") and "]" in line:
+            current = sections.setdefault(line[1:line.index("]")].strip().lower(), [])
+        elif line and current is not None:
+            current.append(line)
+    return sections
+
+
+def _strip_comment(line: str) -> str:
+    quoted = False
+    for i, char in enumerate(line):
+        if char == '"':
+            quoted = not quoted
+        elif char == ";" and not quoted:
+            return line[:i]
+    return line
+
+
+def _split_key(line: str) -> tuple[str, str]:
+    """Splits on the first "=" outside quotes."""
+    quoted = False
+    for i, char in enumerate(line):
+        if char == '"':
+            quoted = not quoted
+        elif char == "=" and not quoted:
+            return line[:i].strip(), line[i + 1:].strip()
+    return line.strip(), ""
+
+
+def _key_value(line: str) -> tuple[str, str]:
+    key, value = _split_key(line)
+    return key.lower(), value
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1].replace('""', '"')
+    return value

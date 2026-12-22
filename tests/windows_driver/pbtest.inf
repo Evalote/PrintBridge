@@ -1,0 +1,39 @@
+; A do-nothing printer driver for the automated Windows test. It uses the
+; generic driver that ships with Windows (Unidrv) and holds no program code.
+[Version]
+Signature   = "$Windows NT$"
+Class       = Printer
+ClassGuid   = {4D36E979-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+CatalogFile = pbtest.cat
+DriverVer   = 01/02/2026,1.0.0.0
+
+[Manufacturer]
+%Provider% = Models, NTamd64
+
+[Models.NTamd64]
+%ModelOne% = PBTEST, PrintBridgeTestOne
+%ModelTwo% = PBTEST, PrintBridgeTestTwo
+
+[PBTEST]
+CopyFiles          = @pbtest.gpd
+DriverFile         = UNIDRV.DLL
+ConfigFile         = UNIDRVUI.DLL
+HelpFile           = UNIDRV.HLP
+DataFile           = pbtest.gpd
+CoreDriverSections = "{D20EA372-DD35-4950-9ED8-A6335AFE79F0},UNIDRV.OEM,STDNAMES.OEM"
+
+[DestinationDirs]
+DefaultDestDir = 66000
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+pbtest.gpd = 1
+
+[Strings]
+Provider = "PrintBridge"
+ModelOne = "PrintBridge Test Driver (One)"
+ModelTwo = "PrintBridge Test Driver (Two)"
+Disk     = "PrintBridge test driver"

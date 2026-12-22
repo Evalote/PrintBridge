@@ -1,0 +1,290 @@
+"""Vendor driver packages: reading them, serving them to the agent, and the
+agent's Windows install. Windows itself is faked here; the real thing runs in
+.github/workflows/windows-driver.yml."""
+import hashlib
+import io
+import sqlite3
+import subprocess
+import urllib.error
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import printbridge_agent as agent
+from app import driver_package
+
+INF = """
+[Version]
+Signature="$Windows NT$" ; comment
+Class=Printer
+[Manufacturer]
+%Acme%=AcmeModels,NTamd64.6.0,NTarm64
+[AcmeModels.NTamd64.6.0]
+"Acme Laser; PCL 6" = PCL6,USBPRINT\\Acme
+%Ps% = PS,Acme_PS
+[AcmeModels.NTarm64]
+%Ps% = PS,Acme_PS
+[Strings]
+Acme="Acme Inc."
+Ps="Acme Laser PS (v1.0)"
+[Strings.0407]
+Ps="Acme Laser PS (deutsch)"
+"""
+ONE_MODEL = INF.replace('"Acme Laser; PCL 6" = PCL6,USBPRINT\\Acme\n', "")
+PS = "Acme Laser PS (v1.0)"
+
+
+def make_zip(files: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def upload(client, data, filename="acme.zip"):
+    r = client.post("/api/drivers", data={"vendor": "Acme"}, files={"file": (filename, data)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def printer_with(client, data, model=None, filename="acme.zip"):
+    driver = upload(client, data, filename)
+    printer = client.post("/api/printers", json={"name": "Desk", "printer_uri": "socket://10.0.0.5:9101"}).json()
+    r = client.post(f"/api/printers/{printer['id']}/driver", json={"driver_id": driver["id"], "driver_model": model})
+    assert r.status_code == 200, r.text
+    return printer, driver
+
+
+def pair(client, code):
+    r = client.post("/api/pair", json={"code": code, "device_name": "pc"})
+    assert r.status_code == 200, r.text
+    return r.json()["printers"][0]
+
+
+# ---------- Reading .inf files ----------
+
+def test_inf_models_per_architecture():
+    assert driver_package.parse_inf(INF) == [("Acme Laser; PCL 6", "x64"), (PS, "x64"), (PS, "arm64")]
+
+
+def test_inf_for_other_device_types_is_ignored():
+    assert driver_package.parse_inf(INF.replace("Class=Printer", "Class=Net")) == []
+
+
+def test_inf_without_architecture_is_32_bit_only():
+    text = '[Version]\nClass=Printer\n[Manufacturer]\n"Acme"\n[Acme]\n"Old" = X,Y\n'
+    assert driver_package.parse_inf(text) == [("Old", "x86")]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig", "cp1252"])
+def test_inf_encodings(tmp_path, encoding):
+    path = tmp_path / "d.zip"
+    path.write_bytes(make_zip({"x64/acme.inf": INF.replace("(v1.0)", "(é)").encode(encoding)}))
+    assert {"name": "Acme Laser PS (é)", "arch": "arm64", "inf": "x64/acme.inf"} in driver_package.windows_models(path)
+
+
+@pytest.mark.parametrize("data", [b"not a zip", make_zip({"../x.inf": INF}), make_zip({"setup.exe": b"MZ"})])
+def test_packages_without_a_usable_driver(tmp_path, data):
+    path = tmp_path / "d.zip"
+    path.write_bytes(data)
+    assert driver_package.windows_models(path) == []
+
+
+def test_the_windows_test_driver_is_readable():
+    text = (Path(__file__).parent / "windows_driver" / "pbtest.inf").read_text()
+    assert [name for name, _ in driver_package.parse_inf(text)] == [
+        "PrintBridge Test Driver (One)", "PrintBridge Test Driver (Two)"]
+
+
+# ---------- Server ----------
+
+def test_pairing_describes_the_only_driver(client):
+    data = make_zip({"x64/acme.inf": ONE_MODEL})
+    printer, driver = printer_with(client, data)
+    package = pair(client, printer["quick_code"])["driver_package"]
+    assert package == {
+        "id": driver["id"], "filename": "acme.zip", "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(), "model": PS, "problem": None,
+        "targets": [{"arch": "x64", "inf": "x64/acme.inf"}, {"arch": "arm64", "inf": "x64/acme.inf"}],
+    }
+
+
+def test_several_drivers_need_a_choice(client):
+    printer, driver = printer_with(client, make_zip({"acme.inf": INF}))
+    assert "none is chosen" in pair(client, printer["quick_code"])["driver_package"]["problem"]
+    url = f"/api/printers/{printer['id']}/driver"
+    assert client.post(url, json={"driver_id": driver["id"], "driver_model": "Other"}).status_code == 422
+    client.post(url, json={"driver_id": driver["id"], "driver_model": PS})
+    package = pair(client, printer["quick_code"])["driver_package"]
+    assert package["problem"] is None and package["model"] == PS
+
+
+def test_setup_program_is_reported_as_not_installable(client):
+    printer, _ = printer_with(client, b"MZ", filename="setup.exe")
+    assert ".inf" in pair(client, printer["quick_code"])["driver_package"]["problem"]
+
+
+def test_no_driver_assigned(client):
+    printer = client.post("/api/printers", json={"name": "P"}).json()
+    assert pair(client, printer["quick_code"])["driver_package"] is None
+
+
+def test_download_needs_a_code_for_that_driver(client):
+    data = make_zip({"acme.inf": INF})
+    printer, driver = printer_with(client, data)
+    other = upload(client, b"secret", "other.exe")
+    fetch = lambda code, driver_id: client.post("/api/agent/driver", json={"code": code, "driver_id": driver_id})
+    ok = fetch(printer["quick_code"].lower(), driver["id"])
+    assert ok.status_code == 200 and ok.content == data
+    assert fetch("ZZZZZZ", driver["id"]).status_code == 404
+    assert fetch(printer["quick_code"], other["id"]).status_code == 404
+
+
+def test_same_filename_does_not_replace_an_earlier_driver(client):
+    first = make_zip({"acme.inf": ONE_MODEL, "v": b"1"})
+    printer, driver = printer_with(client, first)
+    upload(client, make_zip({"acme.inf": ONE_MODEL, "v": b"2"}))
+    r = client.post("/api/agent/driver", json={"code": printer["quick_code"], "driver_id": driver["id"]})
+    assert r.content == first
+
+
+def test_older_uploads_are_described_on_startup(make_client, tmp_path):
+    client = make_client()
+    data = make_zip({"acme.inf": INF})
+    (tmp_path / "uploads" / "old.zip").write_bytes(data)
+    with sqlite3.connect(tmp_path / "printbridge.db") as conn:
+        conn.executemany("INSERT INTO drivers (name, filename) VALUES (?, ?)", [("old.zip", "old.zip")] * 2)
+    conn.close()
+    client.main.on_startup()
+    overwritten, current = client.get("/api/drivers").json()
+    assert overwritten["sha256"] is None  # its file was replaced by the later upload
+    assert current["sha256"] == hashlib.sha256(data).hexdigest() and PS in current["windows_models"]
+
+
+# ---------- Agent on Windows ----------
+
+class FakeWindows:
+    def __init__(self):
+        self.commands, self.pnputil_code, self.vendor_code = [], 0, 0
+
+    def run(self, command, **kwargs):
+        self.commands.append((command, kwargs))
+        if "pnputil" in command[0]:
+            assert Path(command[2]).is_file()
+            return subprocess.CompletedProcess(command, self.pnputil_code, "bad signature", "")
+        if "env" in kwargs:
+            return subprocess.CompletedProcess(command, self.vendor_code, "", "no such driver")
+        return subprocess.CompletedProcess(command, 0, "OK", "")  # the standard driver
+
+    @property
+    def used_standard_driver(self):
+        return "Microsoft IPP Class Driver" in self.commands[-1][0][-1]
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    fake = FakeWindows()
+    monkeypatch.setattr(agent.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(agent.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(agent, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(agent.subprocess, "run", fake.run)
+    return fake
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """Answers the agent's downloads with the given bytes."""
+    def factory(data):
+        monkeypatch.setattr(agent.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(data))
+    return factory
+
+
+def job(data, **changes):
+    package = {"id": 1, "filename": "acme.zip", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+               "model": PS, "targets": [{"arch": "x64", "inf": "x64/acme.inf"}], "problem": None, **changes}
+    return {"name": "Front Desk", "printer_uri": "socket://10.0.0.5:9101", "driver_package": package}
+
+
+GOOD = make_zip({"x64/acme.inf": INF})
+
+
+def test_vendor_driver_is_installed(windows, serve):
+    serve(GOOD)
+    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "Front_Desk"
+    (pnputil, _), (powershell, options) = windows.commands
+    assert pnputil[1] == "/add-driver"
+    assert options["env"]["PB_DRIVER"] == PS and options["env"]["PB_TCP"] == "9101"
+    assert options["env"]["PB_HOST"] == "10.0.0.5"
+
+
+def test_driver_name_never_becomes_script(windows, serve):
+    serve(GOOD)
+    agent.install_printer(job(GOOD, model='x"; calc; "'), "http://s", "CODE")
+    for command, _ in windows.commands:
+        assert "calc" not in " ".join(command)
+
+
+@pytest.mark.parametrize("changes, served, reason", [
+    ({"problem": "none is chosen"}, GOOD, "none is chosen"),
+    ({"targets": [{"arch": "arm64", "inf": "a.inf"}]}, GOOD, "processor"),
+    ({"sha256": "0" * 64}, GOOD, "checksum"),
+    ({}, GOOD[:-1], "checksum"),
+    ({}, GOOD + b"x", "checksum"),
+    ({"targets": [{"arch": "x64", "inf": "../../evil.inf"}]}, GOOD, "missing"),
+    ({"size": agent.MAX_PACKAGE_BYTES + 1}, GOOD, "too large"),
+])
+def test_unusable_package_falls_back_before_touching_windows(windows, serve, capsys, changes, served, reason):
+    serve(served)
+    assert agent.install_printer(job(GOOD, **changes), "http://s", "CODE") == "Front_Desk"
+    assert reason in capsys.readouterr().out
+    assert len(windows.commands) == 1 and windows.used_standard_driver
+
+
+@pytest.mark.parametrize("name", ["../evil.inf", "/evil.inf", "..\\evil.inf"])
+def test_agent_rejects_unsafe_archive(windows, serve, capsys, tmp_path, name):
+    archive = tmp_path / "bad.zip"
+    archive.write_bytes(make_zip({name: "x"}))
+    with pytest.raises(agent.DriverError, match="unsafe"):
+        agent.unpack_package(archive, tmp_path / "out")
+    assert not (tmp_path / "evil.inf").exists()
+
+
+@pytest.mark.parametrize("setting", ["pnputil_code", "vendor_code"])
+def test_windows_refusal_falls_back(windows, serve, capsys, setting):
+    serve(GOOD)
+    setattr(windows, setting, 5)
+    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "Front_Desk"
+    assert "Vendor driver not used" in capsys.readouterr().out and windows.used_standard_driver
+
+
+def test_failed_download_and_missing_admin_fall_back(windows, monkeypatch, capsys):
+    def fail(*a, **k):
+        raise urllib.error.URLError("offline")
+    monkeypatch.setattr(agent.urllib.request, "urlopen", fail)
+    agent.install_printer(job(GOOD), "http://s", "CODE")
+    assert "download failed" in capsys.readouterr().out
+    monkeypatch.setattr(agent, "is_windows_admin", lambda: False)
+    agent.install_printer(job(GOOD), "http://s", "CODE")
+    assert "Administrator" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("uri, expected", [
+    ("socket://p.lan", ("p.lan", 9100)), ("ipp://10.0.0.5:631/ipp/print", ("10.0.0.5", 9100)),
+])
+def test_raw_port(uri, expected):
+    assert agent.raw_port(uri) == expected
+
+
+@pytest.mark.parametrize("uri", ["lpd://x/q", 'socket://x"; calc', "ipp://x`y/"])
+def test_raw_port_rejects(uri):
+    with pytest.raises(agent.DriverError):
+        agent.raw_port(uri)
+
+
+def test_linux_and_mac_keep_their_current_install(monkeypatch, capsys):
+    monkeypatch.setattr(agent.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri: "q")
+    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "q"
+    assert "only installs those on Windows" in capsys.readouterr().out

@@ -136,7 +136,7 @@
         <div class="page-header"><h1>Drivers</h1></div>
         <div class="card">
           <table id="drivers-table">
-            <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th></tr></thead>
+            <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th><th>Installs on</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -153,6 +153,9 @@
           unpacked automatically</strong>, and the real installer file inside is found and used for version detection. Leave version blank
           and PrintBridge will try to detect it automatically — from the file's embedded version info (.exe, .msi), the PPD header
           (.ppd), or a version-shaped number in the filename as a last resort.</p>
+          <p class="hint">To have the agent install a driver on Windows, upload a <strong>.zip that contains the driver's .inf file</strong>
+          and the files next to it (vendors often call this the "basic", "INF" or "IT administrator" download), then assign it to a
+          printer. Setup programs (.exe, .msi) and Mac or Linux drivers are stored but not installed yet.</p>
         </div>
         {% endif %}
       </section>
@@ -310,9 +313,24 @@ function driverOptionsHtml(printer) {
   for (const d of driversCache) {
     const selected = printer.driver_id === d.id ? 'selected' : '';
     const label = d.version ? `${d.name} (v${d.version})` : d.name;
-    options.push(`<option value="${d.id}" ${selected}>${label}</option>`);
+    options.push(`<option value="${d.id}" ${selected}>${escapeHtml(label)}</option>`);
   }
   return options.join('');
+}
+
+// A package can hold several Windows drivers. The agent installs one by its
+// exact name, so ask which when there is more than one.
+function driverModelHtml(printer) {
+  const driver = driversCache.find(d => d.id === printer.driver_id);
+  if (!driver) return '';
+  const names = driver.windows_models;
+  const note = (text, color) => `<div style="font-size:11px; color:var(${color}); margin-top:2px">${text}</div>`;
+  if (names.length === 0) return note('Not installed automatically — see Drivers', '--amber');
+  if (names.length === 1) return note(escapeHtml(names[0]), '--text-muted');
+  const options = names.map(n =>
+    `<option value="${escapeAttr(n)}" ${n === printer.driver_model ? 'selected' : ''}>${escapeHtml(n)}</option>`);
+  return `<select onchange="setPrinterDriver(${printer.id}, '${driver.id}', this.value)" style="font-size:12px; margin-top:4px">
+    <option value="">Choose the Windows driver…</option>${options.join('')}</select>`;
 }
 
 function detectionLabel(method) {
@@ -384,8 +402,9 @@ async function refreshAll() {
       <td>${escapeHtml(d.vendor) || '—'}</td>
       <td>${escapeHtml(d.version) || '<span style="color:var(--text-muted)">unknown</span>'}</td>
       <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
+      <td style="font-size:12px">${d.windows_models.length ? 'Windows' : '<span style="color:var(--text-muted)">Stored only</span>'}</td>
     </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="4">No driver packages uploaded yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="5">No driver packages uploaded yet</td></tr>`;
 
   // Devices table
   document.querySelector('#devices-table tbody').innerHTML = devices.length ? devices.map(d => `
@@ -495,7 +514,7 @@ function printerRowHtml(p) {
   }
 
   const driverCell = IS_ADMIN
-    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select>`
+    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select>${driverModelHtml(p)}`
     : escapeHtml(p.assigned_driver_name) || '<span style="color:var(--text-muted)">None</span>';
 
   const actionsCell = IS_ADMIN
@@ -630,10 +649,10 @@ async function copyCode(code, el) {
   setTimeout(() => { el.textContent = original; }, success ? 1200 : 2500);
 }
 
-async function setPrinterDriver(printerId, driverId) {
+async function setPrinterDriver(printerId, driverId, driverModel = '') {
   await fetch(`/api/printers/${printerId}/driver`, {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({driver_id: driverId ? parseInt(driverId, 10) : null})
+    body: JSON.stringify({driver_id: driverId ? parseInt(driverId, 10) : null, driver_model: driverModel || null})
   });
   refreshAll();
 }

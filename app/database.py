@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS printers (
     location TEXT,
     driver TEXT,
     driver_id INTEGER REFERENCES drivers(id),
+    driver_model TEXT,
     status TEXT DEFAULT 'online',
     quick_code TEXT UNIQUE,
     printer_uri TEXT,
@@ -35,6 +36,9 @@ CREATE TABLE IF NOT EXISTS drivers (
     filename TEXT,
     detection_method TEXT,
     extracted_filename TEXT,
+    size INTEGER,
+    sha256 TEXT,
+    windows_models TEXT,
     created_at REAL
 );
 
