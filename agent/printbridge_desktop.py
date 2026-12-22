@@ -85,6 +85,11 @@ def set_icon(window):
         window.iconbitmap(str(ASSETS / "icon.ico"))
 
 
+def soon(widget, milliseconds, function):
+    """Calls function() a moment later, unless `widget` is gone by then."""
+    widget.after(milliseconds, lambda: function() if widget.winfo_exists() else None)
+
+
 class App(ctk.CTk):
     def __init__(self):
         super().__init__(fg_color=BACKGROUND)
@@ -192,7 +197,7 @@ class Setup(CenteredView):
         self.submit_button("Connect", self.connect)
         self.add_error()
         label(self.form, "Not sure? Ask whoever manages your printers.", 12, MUTED).pack(pady=(6, 0))
-        self.after(100, self.address.focus_set)
+        soon(self.address, 100, self.address.focus_set)
 
     def connect(self):
         if self.button.cget("state") == "disabled":
@@ -247,7 +252,8 @@ class SignIn(CenteredView):
 
         email = client.load_settings().get("email") or ""
         self.email.insert(0, email)
-        self.after(100, (self.password if email else self.email).focus_set)
+        first = self.password if email else self.email
+        soon(first, 100, first.focus_set)
 
     def sign_in(self):
         if self.button.cget("state") == "disabled":
@@ -416,7 +422,7 @@ class AddPrinter(ctk.CTkToplevel):
         app.update_idletasks()
         self.geometry(f"380x330+{app.winfo_rootx() + 30}+{app.winfo_rooty() + 110}")
         self.transient(app)
-        self.after(250, lambda: set_icon(self))  # customtkinter sets its own icon first
+        soon(self, 250, lambda: set_icon(self))  # customtkinter sets its own icon first
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda _: self.close())
 
@@ -439,7 +445,7 @@ class AddPrinter(ctk.CTkToplevel):
         self.cancel.pack(side="left")
         self.button = primary_button(self.buttons, "Add printer", self.add, width=196)
         self.button.pack(side="right")
-        self.after(100, self.start)
+        soon(self.code, 100, self.start)
 
     def start(self):
         self.grab_set()

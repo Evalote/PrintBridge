@@ -3,6 +3,7 @@ windows themselves. The last ones need customtkinter and a screen, and are
 skipped without them:
     pip install -r requirements-desktop.txt
 """
+import contextlib
 import hashlib
 import sys
 import threading
@@ -339,14 +340,17 @@ def open_app(monkeypatch):
     apps = []
 
     def start():
+        """One at a time: tkinter mixes up the pictures of two open apps."""
         try:
             apps.append(ui.App())
         except tkinter.TclError as e:
+            if "display" not in str(e):
+                raise
             pytest.skip(f"no screen: {e}")
         return apps[-1]
     yield start
-    for app in apps:
-        app.destroy()
+    with contextlib.suppress(tkinter.TclError):  # closed by the test
+        apps[-1].destroy()
 
 
 def _until(app, condition, seconds=10):
@@ -399,6 +403,7 @@ def test_from_first_start_to_an_added_printer(live_url, printer, computer, open_
     _until(app, lambda: printers.shown)
     assert "Front Desk" in _texts(printers.list) and "Floor 1" in _texts(printers.list)
     dialog.close()
+    app.destroy()
 
     # Next time it knows the server, but wants a sign-in again.
     again = open_app()
