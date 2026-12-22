@@ -1,9 +1,10 @@
 name: Downloads
 
 # Builds the agent and server as programs that run without Python, and tests
-# them on real Windows and on several Linux distributions. A tag such as v0.1.0
-# also puts them in a DRAFT release: nothing is public until someone opens the
-# draft on GitHub and publishes it. See docs/RELEASING.md.
+# them on real Windows and on several Linux distributions. Started by hand with
+# "Create a draft release" ticked, it also puts them in a DRAFT release: nothing
+# is public, and no tag exists, until someone publishes that draft on GitHub.
+# See docs/RELEASING.md.
 "on":
   pull_request:
     paths:
@@ -13,9 +14,12 @@ name: Downloads
       - "scripts/*windows*"
       - "requirements*.txt"
       - ".github/workflows/downloads.yml"
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Create a draft release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,13 +53,13 @@ jobs:
       - name: Add a printer with the built programs
         run: |
           $server = (Get-Item dist/printbridge-server-*.exe).FullName
-          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-client-*.exe).FullName
           ./scripts/smoke_downloads.ps1 -Server $server -Agent $agent
       - name: Install a vendor driver with the built programs
         if: matrix.arch == 'x64' # the test driver is for x64 only
         run: |
           $server = (Get-Item dist/printbridge-server-*.exe).FullName
-          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-client-*.exe).FullName
           Copy-Item tests/windows_driver "$env:RUNNER_TEMP/driver" -Recurse
           ./scripts/sign_test_driver.ps1 -Folder "$env:RUNNER_TEMP/driver"
           python scripts/e2e_windows_driver.py "$env:RUNNER_TEMP/driver" $server $agent
@@ -120,13 +124,20 @@ jobs:
           chmod +x dist/printbridge-*
           docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash -c '
             set -e
-            if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
-            elif command -v dnf; then dnf install -yq cups
-            else zypper -nq install cups cups-client curl; fi >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
-            bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-agent-*'
+            install() {
+              if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
+              elif command -v dnf; then dnf install -yq cups
+              else zypper -nq install cups cups-client curl; fi
+            }
+            # Package mirrors fail now and then, which says nothing about the programs.
+            for try in 1 2 3; do
+              if install >/tmp/install.log 2>&1; then break; fi
+              cat /tmp/install.log; [ $try -lt 3 ]; sleep 10
+            done
+            bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-client-*'
 
   draft-release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' && inputs.release
     needs: [windows, linux, linux-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -140,10 +151,18 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Check that the tag matches the version in the code
+      - name: Check that this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' app/__init__.py)
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but the code says $version"; exit 1; }
+          version=$(sed -n 's/^__version__ = "\([0-9.]*\)"$/\1/p' app/__init__.py)
+          [ -n "$version" ] || { echo "::error::No version found in app/__init__.py"; exit 1; }
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::Version $version already has a release or a draft. Raise the version, or delete the old draft."; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Put the license texts in one file
+        run: cd dist && zip -q -m third-party-licenses.zip THIRD-PARTY-LICENSES-*.txt
       - name: Write the checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: actions/attest-build-provenance@v4
@@ -153,5 +172,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes \
-            --title "PrintBridge ${GITHUB_REF_NAME#v}" --notes-file docs/DOWNLOADS.md
+          files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/printbridge"
+          {
+            echo "## [⬇ Download the Windows client]($files-client-$VERSION-windows-x64.exe)"
+            echo
+            echo "The client goes on each user's computer and adds their printers."
+            echo
+            echo "**Also for Windows:** [server]($files-server-$VERSION-windows-x64.exe)"
+            echo "**For Linux:** [client]($files-client-$VERSION-linux-x64) · [server]($files-server-$VERSION-linux-x64)"
+            echo
+            cat docs/DOWNLOADS.md
+          } > notes.md
+          gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" \
+            --title "PrintBridge $VERSION" --notes-file notes.md

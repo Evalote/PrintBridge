@@ -1,5 +1,5 @@
 """
-Builds the downloadable agent and server for the computer this runs on, into
+Builds the downloadable client (the agent) and server for the computer this runs on, into
 dist/. Nobody needs Python to run them.
 
     pip install -r requirements.txt -r requirements-build.txt
@@ -109,7 +109,7 @@ def main():
     DIST.mkdir(exist_ok=True)
     # Adding a printer on Windows needs an administrator, so the agent asks for it.
     elevate = ["--uac-admin"] if SYSTEM == "windows" else []
-    build("printbridge-agent", "PrintBridge agent", ROOT / "agent" / "printbridge_agent.py", *elevate)
+    build("printbridge-client", "PrintBridge client", ROOT / "agent" / "printbridge_agent.py", *elevate)
     launcher = BUILD / "printbridge_server.py"
     launcher.write_text("from app.serve import main\n\nmain()\n")
     build("printbridge-server", "PrintBridge server", launcher,
