@@ -38,8 +38,8 @@ On Windows an assigned driver is tried first, because an admin chose it on purpo
 1. `/api/pair` returns `driver_package`: size, SHA-256, driver name, and the `.inf` for each
    processor type. If it can't be installed, `problem` says why.
 2. The agent checks for a matching processor type (x64, ARM64, x86) and Administrator rights.
-3. It downloads from `POST /api/agent/driver`, which only serves the driver assigned to that
-   quick code's printer. Wrong codes count towards the same limit as pairing.
+3. It downloads from `GET /api/agent/drivers/{id}` using the computer's own key. The server only
+   sends drivers assigned to a printer that computer is paired with.
 4. It checks size and SHA-256, and unpacks to a temporary folder, refusing unsafe paths.
 5. `pnputil` adds the driver. **Windows refuses unsigned or altered packages here.**
 6. It creates the printer, or updates it if it exists. Driver names are passed to PowerShell
@@ -52,7 +52,7 @@ Any failure prints the reason and moves on to the standard Windows driver.
   run with full rights. Unpack them and upload the `.inf` folder instead.
 - **The checksum catches damage, not an attacker on plain HTTP**, since it travels with the
   file. The signature is the real protection. Use HTTPS where you can.
-- **A quick code is enough to download that printer's driver** until agents have their own login.
+- **Anyone with a quick code can pair, and so download that printer's driver.**
 - Check the vendor's licence before sharing drivers outside your organisation.
 - One printer has one assigned driver, for all platforms. Mac and Linux support needs one per platform.
 - The server doesn't yet record which driver a computer ended up using.

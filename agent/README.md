@@ -79,6 +79,25 @@ Verify it actually landed in your OS's printer list:
 - **macOS**: System Settings → Printers & Scanners, or `lpstat -p`
 - **Windows**: Settings → Bluetooth & devices → Printers & scanners
 
+## This computer's key
+
+The first time it pairs, the server gives this computer its own secret key,
+which the agent sends when it reports print jobs or downloads a driver. Pairing with another printer
+later reuses the key, so the computer appears only once on the Devices page.
+
+The key is saved where only you or an administrator can read it:
+
+- **Linux**: `/var/lib/printbridge-agent/agent.json` with `sudo`, otherwise
+  `~/.config/printbridge/agent.json`
+- **macOS**: `/Library/Application Support/PrintBridge/agent.json` with `sudo`,
+  otherwise `~/.config/printbridge/agent.json`
+- **Windows**: `C:\ProgramData\PrintBridge\agent.json`
+
+If the server says the key is no longer valid, run the agent again with a quick
+code. Computers paired before keys existed need to do this once, with this
+version of the agent. Over plain `http://`, someone watching the network can
+copy the key, so use HTTPS where you can.
+
 ## Known limitations (by design, for this stage)
 
 - **Vendor drivers install on Windows only.** If the printer has a driver
@@ -87,9 +106,10 @@ Verify it actually landed in your OS's printer list:
   containing the driver's `.inf` file; setup programs are never run. On Linux
   and macOS an assigned driver is ignored for now. See
   [`docs/VENDOR_DRIVERS.md`](../docs/VENDOR_DRIVERS.md).
-- No authentication — anyone with a code can run this against your server.
-- Job reports aren't authenticated either, and don't include the page count on
-  Linux and macOS.
+- Anyone with a quick code can pair a computer. An admin can cut one off with
+  **Revoke** on the Devices page.
+- Job reports don't include the page count on Linux and macOS.
+- The key file's permissions on Windows haven't been tested on a real machine.
 - This is a script you run manually, not a background service. A real
   product would install this as a persistent agent that runs automatically
   and stays in sync — that's a good "next" after this.

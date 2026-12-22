@@ -46,7 +46,9 @@ CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     os TEXT,
-    paired_at REAL
+    paired_at REAL,
+    key_hash TEXT,
+    revoked_at REAL
 );
 
 CREATE TABLE IF NOT EXISTS device_printers (

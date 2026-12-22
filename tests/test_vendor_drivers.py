@@ -131,22 +131,27 @@ def test_no_driver_assigned(client):
     assert pair(client, printer["quick_code"])["driver_package"] is None
 
 
-def test_download_needs_a_code_for_that_driver(client):
+def pair_new_computer(client, printer):
+    r = client.post("/api/pair", json={"code": printer["quick_code"], "device_name": "pc"}).json()
+    return {"Authorization": f"Bearer {r['device_key']}"}
+
+
+def test_download_is_only_for_paired_computers(client):
     data = make_zip({"acme.inf": INF})
     printer, driver = printer_with(client, data)
-    other = upload(client, b"secret", "other.exe")
-    fetch = lambda code, driver_id: client.post("/api/agent/driver", json={"code": code, "driver_id": driver_id})
-    ok = fetch(printer["quick_code"].lower(), driver["id"])
+    other, other_driver = printer_with(client, b"secret", filename="other.exe")
+    key = pair_new_computer(client, printer)
+    ok = client.get(f"/api/agent/drivers/{driver['id']}", headers=key)
     assert ok.status_code == 200 and ok.content == data
-    assert fetch("ZZZZZZ", driver["id"]).status_code == 404
-    assert fetch(printer["quick_code"], other["id"]).status_code == 404
+    assert client.get(f"/api/agent/drivers/{driver['id']}").status_code == 401
+    assert client.get(f"/api/agent/drivers/{other_driver['id']}", headers=key).status_code == 404
 
 
 def test_same_filename_does_not_replace_an_earlier_driver(client):
     first = make_zip({"acme.inf": ONE_MODEL, "v": b"1"})
     printer, driver = printer_with(client, first)
     upload(client, make_zip({"acme.inf": ONE_MODEL, "v": b"2"}))
-    r = client.post("/api/agent/driver", json={"code": printer["quick_code"], "driver_id": driver["id"]})
+    r = client.get(f"/api/agent/drivers/{driver['id']}", headers=pair_new_computer(client, printer))
     assert r.content == first
 
 
@@ -212,7 +217,7 @@ GOOD = make_zip({"x64/acme.inf": INF})
 
 def test_vendor_driver_is_installed(windows, serve):
     serve(GOOD)
-    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "Front_Desk"
+    assert agent.install_printer(job(GOOD), "http://s", "KEY") == "Front_Desk"
     (pnputil, _), (powershell, options) = windows.commands
     assert pnputil[1] == "/add-driver"
     assert options["env"]["PB_DRIVER"] == PS and options["env"]["PB_TCP"] == "9101"
@@ -221,7 +226,7 @@ def test_vendor_driver_is_installed(windows, serve):
 
 def test_driver_name_never_becomes_script(windows, serve):
     serve(GOOD)
-    agent.install_printer(job(GOOD, model='x"; calc; "'), "http://s", "CODE")
+    agent.install_printer(job(GOOD, model='x"; calc; "'), "http://s", "KEY")
     for command, _ in windows.commands:
         assert "calc" not in " ".join(command)
 
@@ -237,7 +242,7 @@ def test_driver_name_never_becomes_script(windows, serve):
 ])
 def test_unusable_package_falls_back_before_touching_windows(windows, serve, capsys, changes, served, reason):
     serve(served)
-    assert agent.install_printer(job(GOOD, **changes), "http://s", "CODE") == "Front_Desk"
+    assert agent.install_printer(job(GOOD, **changes), "http://s", "KEY") == "Front_Desk"
     assert reason in capsys.readouterr().out
     assert len(windows.commands) == 1 and windows.used_standard_driver
 
@@ -255,7 +260,7 @@ def test_agent_rejects_unsafe_archive(windows, serve, capsys, tmp_path, name):
 def test_windows_refusal_falls_back(windows, serve, capsys, setting):
     serve(GOOD)
     setattr(windows, setting, 5)
-    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "Front_Desk"
+    assert agent.install_printer(job(GOOD), "http://s", "KEY") == "Front_Desk"
     assert "Vendor driver not used" in capsys.readouterr().out and windows.used_standard_driver
 
 
@@ -263,10 +268,10 @@ def test_failed_download_and_missing_admin_fall_back(windows, monkeypatch, capsy
     def fail(*a, **k):
         raise urllib.error.URLError("offline")
     monkeypatch.setattr(agent.urllib.request, "urlopen", fail)
-    agent.install_printer(job(GOOD), "http://s", "CODE")
+    agent.install_printer(job(GOOD), "http://s", "KEY")
     assert "download failed" in capsys.readouterr().out
     monkeypatch.setattr(agent, "is_windows_admin", lambda: False)
-    agent.install_printer(job(GOOD), "http://s", "CODE")
+    agent.install_printer(job(GOOD), "http://s", "KEY")
     assert "Administrator" in capsys.readouterr().out
 
 
@@ -286,11 +291,5 @@ def test_raw_port_rejects(uri):
 def test_linux_and_mac_keep_their_current_install(monkeypatch, capsys):
     monkeypatch.setattr(agent.platform, "system", lambda: "Linux")
     monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri: "q")
-    assert agent.install_printer(job(GOOD), "http://s", "CODE") == "q"
+    assert agent.install_printer(job(GOOD), "http://s", "KEY") == "q"
     assert "only installs those on Windows" in capsys.readouterr().out
-
-
-def test_wrong_codes_on_the_download_are_limited(client):
-    guess = lambda: client.post("/api/agent/driver", json={"code": "ZZZZZZ", "driver_id": 1}).status_code
-    assert [guess() for _ in range(31)] == [404] * 30 + [429]
-    assert client.post("/api/pair", json={"code": "ZZZZZZ", "device_name": "x"}).status_code == 429

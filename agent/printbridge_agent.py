@@ -31,7 +31,66 @@ from datetime import datetime
 from pathlib import Path
 
 
-def post_json(server: str, path: str, payload: dict, timeout: int = 10) -> dict | None:
+class KeyRefused(Exception):
+    """The server no longer accepts this computer's key."""
+
+
+def key_file() -> Path:
+    """Where this computer's keys are kept: a system folder when running with
+    administrator rights, otherwise the user's own settings folder."""
+    system = platform.system()
+    if system == "Windows":
+        return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "PrintBridge" / "agent.json"
+    if os.geteuid() == 0:
+        if system == "Darwin":
+            return Path("/Library/Application Support/PrintBridge/agent.json")
+        return Path("/var/lib/printbridge-agent/agent.json")
+    config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(config) / "printbridge" / "agent.json"
+
+
+def _read_keys() -> dict:
+    try:
+        keys = json.loads(key_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return keys if isinstance(keys, dict) else {}
+
+
+def load_key(server: str) -> str | None:
+    return _read_keys().get(server.rstrip("/"))
+
+
+def _restrict_windows_folder(folder: Path):
+    """Let only Administrators and SYSTEM open the folder. The numbers are
+    those accounts' fixed IDs, so this works in every Windows language."""
+    for args in (["/setowner", "*S-1-5-32-544"],
+                 ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]):
+        subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True, timeout=15)
+
+
+def save_key(server: str, key: str):
+    """Remember the key for this server. Keys are stored per server address,
+    so one server is never sent another server's key."""
+    path = key_file()
+    temp = path.with_suffix(".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if platform.system() == "Windows":
+            _restrict_windows_folder(path.parent)
+        keys = {**_read_keys(), server.rstrip("/"): key}
+        temp.unlink(missing_ok=True)
+        # 0o600 from the moment it exists: only this user can read it.
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(keys, f)
+        os.replace(temp, path)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  Couldn't save this computer's key to {path}: {e}")
+        print("  Pairing still works, but this computer will be listed as new next time.")
+
+
+def post_json(server: str, path: str, payload: dict, timeout: int = 10, key: str | None = None) -> dict | None:
     """POST JSON to the server. Returns the parsed response, or None on failure
     (prints a message but doesn't exit — used for job reporting, where one
     failed request shouldn't kill a long-running watch loop)."""
@@ -40,6 +99,9 @@ def post_json(server: str, path: str, payload: dict, timeout: int = 10) -> dict 
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"}, method="POST"
     )
+    if key:
+        # "unredirected": never pass the key on if the server redirects elsewhere.
+        req.add_unredirected_header("Authorization", f"Bearer {key}")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
@@ -50,6 +112,8 @@ def post_json(server: str, path: str, payload: dict, timeout: int = 10) -> dict 
         except json.JSONDecodeError:
             pass
         print(f"  Server rejected request to {path}: {detail}")
+        if e.code == 401:
+            raise KeyRefused from e
         return None
     except urllib.error.URLError as e:
         print(f"  Could not reach {server}: {e.reason}")
@@ -184,21 +248,20 @@ def get_completed_jobs(queue: str) -> list[dict]:
     return []
 
 
-def report_jobs(server: str, printer_id: int, device_id: int | None, jobs: list[dict]) -> int:
+def report_jobs(server: str, printer_id: int, key: str | None, jobs: list[dict]) -> int:
     reported = 0
     for job in jobs:
         result = post_json(server, "/api/print-jobs", {
             "printer_id": printer_id,
-            "device_id": device_id,
             **job,
-        })
+        }, key=key)
         if result and result.get("recorded"):
             reported += 1
     return reported
 
 
-def watch_jobs(server: str, watched: list[dict], interval: int):
-    """watched = [{"printer_id": ..., "device_id": ..., "queue": ...}, ...]
+def watch_jobs(server: str, watched: list[dict], interval: int, key: str | None):
+    """watched = [{"printer_id": ..., "queue": ...}, ...]
     Runs until Ctrl+C. Each cycle, checks every watched printer's completed
     jobs and reports any the server hasn't seen yet."""
     print(f"\nWatching {len(watched)} printer(s) for completed print jobs (checking every {interval}s).")
@@ -208,23 +271,32 @@ def watch_jobs(server: str, watched: list[dict], interval: int):
             for w in watched:
                 jobs = get_completed_jobs(w["queue"])
                 if jobs:
-                    newly_reported = report_jobs(server, w["printer_id"], w["device_id"], jobs)
+                    newly_reported = report_jobs(server, w["printer_id"], key, jobs)
                     if newly_reported:
                         print(f"  {w['queue']}: reported {newly_reported} new job(s)")
             time.sleep(interval)
     except KeyboardInterrupt:
         print("\nStopped watching.")
+    except KeyRefused:
+        print("\nStopped watching: the server no longer accepts this computer.")
+        print("Run the agent again with a printer's quick code to pair it again.")
+        sys.exit(1)
 
 
 def redeem_code(server: str, code: str, device_name: str) -> dict:
     """Call the PrintBridge server's /api/pair endpoint. Real HTTP call, no mocking."""
-    result = post_json(server, "/api/pair", {
-        "code": code,
-        "device_name": device_name,
-        "os": platform.platform(),
-    })
+    try:
+        result = post_json(server, "/api/pair", {
+            "code": code,
+            "device_name": device_name,
+            "os": platform.platform(),
+        }, key=load_key(server))
+    except KeyRefused:
+        sys.exit(1)
     if result is None:
         sys.exit(1)
+    if result.get("device_key"):
+        save_key(server, result["device_key"])
     return result
 
 
@@ -377,7 +449,7 @@ def raw_port(uri: str) -> tuple[str, int]:
     return host, int(port) if scheme == "socket" and port else 9100
 
 
-def download_package(server: str, code: str, package: dict, dest: Path):
+def download_package(server: str, key: str | None, package: dict, dest: Path):
     """Downloads the driver package and checks its size and SHA-256.
 
     This catches damaged and mixed-up files. It isn't proof against someone
@@ -386,11 +458,9 @@ def download_package(server: str, code: str, package: dict, dest: Path):
     size = package["size"]
     if size > MAX_PACKAGE_BYTES:
         raise DriverError("the driver package is too large")
-    request = urllib.request.Request(
-        server.rstrip("/") + "/api/agent/driver",
-        data=json.dumps({"code": code, "driver_id": package["id"]}).encode(),
-        headers={"Content-Type": "application/json"}, method="POST",
-    )
+    request = urllib.request.Request(f"{server.rstrip('/')}/api/agent/drivers/{int(package['id'])}")
+    if key:
+        request.add_unredirected_header("Authorization", f"Bearer {key}")
     digest, received = hashlib.sha256(), 0
     try:
         with urllib.request.urlopen(request, timeout=60) as response, dest.open("wb") as out:
@@ -431,7 +501,7 @@ def run_windows(command: list[str], timeout: int, **kwargs) -> subprocess.Comple
         raise DriverError(f"a Windows tool couldn't be started ({e})")
 
 
-def install_windows_vendor(name: str, uri: str, package: dict, server: str, code: str) -> str:
+def install_windows_vendor(name: str, uri: str, package: dict, server: str, key: str | None) -> str:
     """Installs the printer with its assigned vendor driver, or raises DriverError.
 
     Only the driver files are added, through Windows' own driver store. No setup
@@ -451,7 +521,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, code
     with tempfile.TemporaryDirectory(prefix="printbridge-", ignore_cleanup_errors=True) as tmp:
         archive, folder = Path(tmp) / "package.zip", Path(tmp) / "driver"
         print(f"  Downloading driver package {package['filename']} ...")
-        download_package(server, code, package, archive)
+        download_package(server, key, package, archive)
         unpack_package(archive, folder)
         inf_path = (folder / inf).resolve()
         if not inf_path.is_relative_to(folder.resolve()) or not inf_path.is_file():
@@ -476,7 +546,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, code
     return queue
 
 
-def install_printer(printer: dict, server: str = "", code: str = "") -> str | None:
+def install_printer(printer: dict, server: str = "", key: str | None = None) -> str | None:
     name = printer["name"]
     uri = printer.get("printer_uri")
     print(f"\nInstalling: {name}")
@@ -495,7 +565,7 @@ def install_printer(printer: dict, server: str = "", code: str = "") -> str | No
     elif system == "Windows":
         if package:
             try:
-                return install_windows_vendor(name, uri, package, server, code)
+                return install_windows_vendor(name, uri, package, server, key)
             except DriverError as e:
                 print(f"  Vendor driver not used: {e}.")
                 print("  Trying the standard Windows driver instead. Features such as stapling or tray")
@@ -520,16 +590,16 @@ def main():
     print(f"Redeeming code {args.code} against {args.server} ...")
     result = redeem_code(args.server, args.code, args.device_name)
     printers = result.get("printers", [])
-    device_id = result.get("device_id")
+    key = result.get("device_key") or load_key(args.server)
     print(f"Server assigned {len(printers)} printer(s) to this device.")
 
     ok, failed = 0, 0
     watched = []
     for printer in printers:
-        queue = install_printer(printer, args.server, args.code)
+        queue = install_printer(printer, args.server, key)
         if queue:
             ok += 1
-            watched.append({"printer_id": printer["id"], "device_id": device_id, "queue": queue})
+            watched.append({"printer_id": printer["id"], "queue": queue})
         else:
             failed += 1
 
@@ -539,7 +609,7 @@ def main():
         if not watched:
             print("Nothing installed successfully, so there's nothing to watch.")
         else:
-            watch_jobs(args.server, watched, args.interval)
+            watch_jobs(args.server, watched, args.interval, key)
     elif failed:
         sys.exit(1)
 
