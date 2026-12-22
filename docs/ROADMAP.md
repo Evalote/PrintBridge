@@ -3,7 +3,7 @@
 2. **Real browser UI test** with Playwright; fix icon CDN → vendor Tabler icons locally (offline LANs!).
 3. **Windows E2E on CI** (needs a new workflow): agent installs a printer, assert `Get-Printer`; verify event-307 job reader.
 4. **OEM driver install** on clients (currently a documented gap): agent downloads the assigned driver from the server and installs (`pnputil`/`Add-PrinterDriver`, CUPS PPD via `lpadmin -P`).
-5. **Real SSO** test against Google and Entra; enforce a domain allow-list (`org_domain` is stored but not enforced); support the Microsoft `common` tenant (issuer check fails today); handle an SSO sign-in whose email already has an account (server error today).
+5. **Real SSO** test against Google and Entra; enforce a domain allow-list (`org_domain` is stored but not enforced); let a signed-in person link Google or Microsoft to their existing account (a matching email is refused today).
 6. Hardening: CSRF for cookie-auth mutations; HTTPS/reverse-proxy guide.
 7. Per-user/group printer access; persistent agent service/installer (.exe/.msi); browser extension.
 8. Open-source readiness: issue templates, private vulnerability reporting, move `@app.on_event` → lifespan, `.dict()` → `.model_dump()`, Alembic if schema outgrows `_add_missing_columns`.

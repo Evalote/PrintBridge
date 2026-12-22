@@ -170,7 +170,7 @@ yet.
 - The agent doesn't install uploaded vendor drivers. See
   [`agent/README.md`](agent/README.md).
 - Google and Microsoft sign-in have only been tested against a local fake
-  provider. See [`SSO_SETUP.md`](SSO_SETUP.md) for known problems.
+  provider. See [`SSO_SETUP.md`](SSO_SETUP.md).
 - A printer's status always reads "online". The server doesn't check it.
 - The console loads its icons from a public CDN, so they're missing on
   networks without internet access.

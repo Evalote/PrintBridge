@@ -93,3 +93,26 @@ def test_device_paired_before_keys_existed(client):
         conn.execute("INSERT INTO device_printers VALUES (1, ?)", (p["id"],))
     assert client.get("/api/devices").json()[0]["status"] == "needs_pairing"
     assert _report(client, p["id"], None).status_code == 401
+
+
+def test_same_job_number_on_two_computers_counts_twice(client):
+    p = _printer(client)
+    a, b = _pair(client, p, name="pc1"), _pair(client, p, name="pc2")
+    # Even when both finish at the same moment.
+    assert _report(client, p["id"], a["device_key"], completed_at=1000.0).json()["recorded"] is True
+    assert _report(client, p["id"], b["device_key"], completed_at=1000.0).json()["recorded"] is True
+    assert _report(client, p["id"], b["device_key"], completed_at=1000.0).json()["already_existed"] is True
+    assert client.get("/api/print-jobs/summary").json()["total"] == 2
+    assert {j["device_name"] for j in client.get("/api/print-jobs").json()} == {"pc1", "pc2"}
+
+
+def test_pairing_a_computer_again_does_not_count_its_history_twice(client):
+    p = _printer(client)
+    old = _pair(client, p, name="pc1")
+    _report(client, p["id"], old["device_key"], completed_at=1000.5)
+    client.post(f"/api/devices/{old['device_id']}/revoke")
+    new = _pair(client, p, name="pc1")
+    assert _report(client, p["id"], new["device_key"], completed_at=1000.5).json()["already_existed"] is True
+    # A later job that happens to get the same number is a different job.
+    assert _report(client, p["id"], new["device_key"], completed_at=2000.0).json()["recorded"] is True
+    assert client.get("/api/print-jobs/summary").json()["total"] == 2

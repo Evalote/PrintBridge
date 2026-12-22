@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import secrets
 import string
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS print_jobs (
     pages INTEGER,
     completed_at REAL,
     reported_at REAL,
-    UNIQUE(printer_id, external_job_id)
+    UNIQUE(printer_id, device_id, external_job_id)
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -117,10 +118,39 @@ def _add_missing_columns(conn):
     scratch.close()
 
 
+def _count_jobs_per_device(conn):
+    """Older databases have UNIQUE(printer_id, external_job_id) on print_jobs,
+    which drops a job when another computer already used the same job number.
+    SQLite can't change a constraint in place, so rebuild the table once."""
+    unique_columns = [
+        [c["name"] for c in conn.execute(f"PRAGMA index_info({index['name']})")]
+        for index in conn.execute("PRAGMA index_list(print_jobs)") if index["unique"]
+    ]
+    if ["printer_id", "external_job_id"] not in unique_columns:
+        return
+    columns = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(print_jobs)"))
+    create = re.search(r"CREATE TABLE IF NOT EXISTS print_jobs \(.*?\n\);", SCHEMA, re.DOTALL).group(0)
+    # One transaction, so a crash halfway leaves the old table untouched.
+    conn.execute("PRAGMA foreign_keys = OFF")  # only allowed outside a transaction
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE print_jobs RENAME TO print_jobs_old")
+        conn.execute(create)
+        conn.execute(f"INSERT INTO print_jobs ({columns}) SELECT {columns} FROM print_jobs_old")
+        conn.execute("DROP TABLE print_jobs_old")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db():
     with get_db() as conn:
         conn.executescript(SCHEMA)
         _add_missing_columns(conn)
+        _count_jobs_per_device(conn)
 
 
 def generate_code(length: int = 6) -> str:
