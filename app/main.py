@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import secrets
 import time
@@ -12,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.base_client.errors import OAuthError
+from joserfc.errors import JoseError
 
 from . import database as db
 from . import driver_inspect
@@ -20,6 +22,7 @@ from . import auth
 from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
+logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="PrintBridge (prototype)")
 
@@ -514,9 +517,22 @@ def report_print_job(payload: PrintJobReport, device: dict = Depends(require_dev
 
         completed_at = payload.completed_at if payload.completed_at is not None else time.time()
 
-        # INSERT OR IGNORE + the UNIQUE(printer_id, external_job_id) constraint
-        # makes this safe to call repeatedly with the same job — the agent
-        # doesn't have to perfectly track what it already reported.
+        # A computer that was paired again is a new device to us, but it still
+        # re-sends its old job history. Same name, job number and finish time
+        # means the same job, so don't count it a second time.
+        if payload.completed_at is not None and conn.execute(
+            """SELECT 1 FROM print_jobs j JOIN devices d ON d.id = j.device_id
+               WHERE j.printer_id = ? AND j.external_job_id = ? AND j.completed_at = ?
+                 AND j.device_id != ? AND d.name = ?""",
+            (payload.printer_id, payload.external_job_id, payload.completed_at,
+             device["id"], device["name"]),
+        ).fetchone():
+            return {"recorded": False, "already_existed": True}
+
+        # INSERT OR IGNORE + the UNIQUE(printer_id, device_id, external_job_id)
+        # constraint makes this safe to call repeatedly with the same job — the
+        # agent doesn't have to perfectly track what it already reported. The
+        # device is part of it because each computer numbers its own jobs.
         cur = conn.execute(
             """INSERT OR IGNORE INTO print_jobs
                (printer_id, device_id, external_job_id, job_name, pages, completed_at, reported_at)
@@ -644,13 +660,18 @@ async def auth_callback(request: Request, provider: str):
 
     client = auth.oauth.create_client(provider)
     try:
-        token = await client.authorize_access_token(request)
+        token = await client.authorize_access_token(
+            request, claims_options=await auth.id_token_claims_options(client))
     except OAuthError as e:
         # Covers CSRF state mismatches, expired/reused authorization codes,
         # and similar — anything where the callback doesn't check out
         # cleanly. Send back to login with a plain-language reason rather
         # than a raw 500/traceback.
         return RedirectResponse(url=f"/login?error={e.error}")
+    except JoseError as e:
+        # The ID token didn't check out: wrong issuer, audience, signature...
+        logger.warning("Rejected the ID token from %s: %s", provider, e)
+        return RedirectResponse(url="/login?error=invalid_id_token")
 
     claims = token.get("userinfo")
     if not claims:
@@ -661,6 +682,8 @@ async def auth_callback(request: Request, provider: str):
 
     try:
         user = auth.upsert_user_from_claims(provider, claims)
+    except auth.EmailAlreadyUsed:
+        return RedirectResponse(url="/login?error=email_already_used")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

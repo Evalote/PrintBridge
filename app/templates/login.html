@@ -17,7 +17,7 @@
 
     {% if error %}
     <div class="card" style="background:rgba(226,75,74,0.1); border-color:#E24B4A; margin-bottom:16px; padding:10px 14px">
-      <p style="margin:0; font-size:13px; color:#E24B4A">Sign-in didn't complete ({{ error }}). This usually just means the link expired — try again.</p>
+      <p style="margin:0; font-size:13px; color:#E24B4A">{% if error == "email_already_used" %}Another PrintBridge account already uses this email. Sign in the way you did before, or ask an admin to remove that account first.{% elif error == "invalid_id_token" %}PrintBridge couldn't verify the reply from the sign-in provider. Try again. If it keeps happening, ask an admin to check the server log.{% else %}Sign-in didn't complete ({{ error }}). This usually just means the link expired — try again.{% endif %}</p>
     </div>
     {% endif %}
 
