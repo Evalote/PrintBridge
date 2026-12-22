@@ -1,25 +1,24 @@
 # PrintBridge — early prototype
 
-A minimal, runnable skeleton of the print management concept: a print server
-with a printer/driver registry and quick-code pairing, plus a **real**
-command-line agent (`agent/printbridge_agent.py`) that actually installs
-printers on a device's OS — not a simulation.
+Self-hosted print management. A server keeps a registry of printers and
+drivers and gives each printer a permanent quick code. A command-line agent
+(`agent/printbridge_agent.py`) redeems a code and installs that printer on the
+device it runs on.
 
-This is deliberately thin — no real SSO, no OEM driver installation yet
-(see `agent/README.md`), no real print job routing. It's here so you can
-click through the actual mechanics (codes, pairing, real installation) and
-find rough edges before more is built.
+**Status:** an early prototype, not ready for production. Sign-in, roles and
+the core pairing flow work and are covered by automated tests. The agent does
+not install vendor drivers yet. Read
+[Known limitations](#known-limitations) before putting it on a shared network.
 
 ## What's here
 
-- `app/main.py` — FastAPI app: printers, drivers, quick codes, pairing, devices
-- `app/database.py` — SQLite schema + seed data
-- `app/auth.py` — real SSO (Google/Microsoft) login — see `SSO_SETUP.md` to configure it
-- `app/templates/admin.html` — server-side console (manage printers/drivers, generate codes)
-- `app/templates/device.html` — a simple pairing test page (see note below)
-- `app/static/style.css` — shared styling
-- `agent/printbridge_agent.py` — **the real client agent** — run this on a
-  device to actually install a printer (see `agent/README.md`)
+- `app/main.py` — FastAPI app: pages, API routes and permission checks
+- `app/database.py` — SQLite schema and automatic column upgrades
+- `app/auth.py` — local accounts, Google/Microsoft SSO and roles (see [`SSO_SETUP.md`](SSO_SETUP.md))
+- `app/driver_inspect.py` — zip unpacking and driver version detection
+- `app/templates/` — admin console, sign-in page and pairing test page
+- `agent/printbridge_agent.py` — the client agent (see [`agent/README.md`](agent/README.md))
+- `tests/` — automated test suite
 
 ## A note on `/device` vs the agent
 
@@ -32,9 +31,12 @@ Linux/macOS, PowerShell's `Add-Printer` on Windows).
 
 ## Run the server
 
+You need Python 3.10 or newer. The first start needs internet access to
+install libraries.
+
 **Easiest way — double-click the launcher for your OS:**
 - **Windows**: double-click `run.bat`
-- **Mac**: double-click `run.command` (first time, right-click → Open, since it's from an unidentified developer)
+- **Mac**: double-click `run.command`. If macOS blocks it, run `bash run.command` in Terminal instead
 - **Linux**: double-click `run.sh`, or run `./run.sh` in a terminal
 
 The first time you run it, it'll take a minute to set itself up (creating a
@@ -46,7 +48,7 @@ Closing that terminal window (or pressing Ctrl+C in it) stops the server.
 **Manual way, if you'd rather run the commands yourself:**
 
 ```bash
-cd printbridge
+cd PrintBridge
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
@@ -56,103 +58,130 @@ uvicorn app.main:app --host 0.0.0.0 --reload
 Then open **http://127.0.0.1:8000/** for the admin console.
 
 **Testing from another machine on your network** (a real client-server test
-instead of everything on one machine): the server binds to all network
-interfaces by default, so `http://<this-machine's-LAN-IP>:8000/` works from
-any other device on the same network — no config needed. Want to host the
-server on a separate box entirely, like a home server? See
-[`TRUENAS.md`](TRUENAS.md) — it walks through publishing this to GitHub so a
-`.github/workflows` action auto-builds a Docker image you can just point
-TrueNAS (or any Docker host) at, no build step needed on the NAS itself.
+instead of everything on one machine): the launchers and the command above
+listen on all network interfaces, so `http://<this-machine's-LAN-IP>:8000/`
+works from any other device on the same network, unless a firewall blocks port
+8000.
+
+**Docker:** `docker compose up -d --build` builds the image and keeps the
+database and uploads in `./data`. See [`TRUENAS.md`](TRUENAS.md) for running
+it on TrueNAS SCALE.
+
+## Turn on sign-in first
+
+A new server is **open to everyone who can reach it** until a sign-in method
+exists. Before you share its address:
+
+1. Open the **Users** page and create a local account. The first account is
+   always an admin, whatever role you pick.
+2. Sign in with it. From now on the console requires sign-in.
+3. Set `SESSION_SECRET_KEY` to a long random value, so people stay signed in
+   when the server restarts (see [`SSO_SETUP.md`](SSO_SETUP.md)).
+
+There are two roles. An **admin** can change everything. A **user** can view
+printers (including their quick codes), drivers, devices and job counts, but
+can't change anything or see the Users page.
+
+## Configuration
+
+All settings are environment variables, and all are optional.
+
+| Variable | Purpose |
+|---|---|
+| `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
+| `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` | Microsoft sign-in |
 
 ## Try the core flow, including real installation
 
-1. On the admin page's Printers tab, add a printer with a real address on
+1. On the admin console's Printers page, add a printer with a real address on
    your network — an IPP URL (`ipp://<ip>/ipp/print`) for a modern printer,
-   or `socket://<ip>:9100` for an older one. (The seeded example printers
-   use fake IPs, so real installation against them will just fall back to a
-   raw queue — add one with a printer you actually have access to, to see
-   the full IPP Everywhere path work.)
+   or `socket://<ip>:9100` for an older one. A new server starts with no
+   printers.
 2. Copy that printer's quick code (click the code chip).
 3. On the machine you want to add it to, run:
    ```bash
    python3 agent/printbridge_agent.py --server http://<this-machine's-ip>:8000 --code <CODE>
    ```
-4. Check the output — it'll tell you whether it used driverless IPP
-   Everywhere or fell back to a raw queue, and whether it succeeded.
+   On Windows, use `python` instead of `python3`, in an Administrator
+   terminal.
+4. Check the output. It says which method it used and whether it succeeded.
 5. Confirm it's really there: `lpstat -p` (Linux/macOS) or Settings →
    Printers & scanners (Windows).
-6. The admin page's "Paired devices" table should also update within a few
-   seconds — same pairing mechanism as before, just followed by a real
-   install instead of a simulated one.
+6. The admin console's Devices page should also update within a few
+   seconds.
 7. Try pairing a second (or third) device with the *same* code — it should
    work every time. Codes are permanent and shared, not single-use, so the
    same code can onboard an entire team onto a printer.
 8. If a code needs to be revoked (e.g. it leaked, or the printer's being
    retired), click **Regenerate** next to that printer — the old code stops
    working immediately and a new one takes its place.
-9. Try uploading any file on the Drivers tab of the admin page — it's stored
-   under `app/uploads/` and listed in the drivers table. (Note: uploading a
-   driver here doesn't install it yet — see `agent/README.md` for why that's
-   the next step, not this one.)
+9. Try uploading a file on the Drivers page. It's stored in the `uploads`
+   folder of the data directory and listed in the drivers table. Uploading a
+   driver doesn't install it on any device yet.
+10. To see print jobs on the dashboard, run the agent with `--watch-jobs`
+    (see [`agent/README.md`](agent/README.md)).
 
 ## Driver version detection and assignment
 
-Uploading a driver on the Drivers tab now really inspects the file if you
-leave the Version field blank:
+If you leave the Version field blank when uploading a driver, the server
+inspects the file. A `.zip` is unpacked first, and the most likely installer
+or driver file inside it is inspected instead.
 
 - **`.ppd` files** — reads the real `*FileVersion` field from the PPD header
   (the same format CUPS and macOS use for driver definitions).
 - **`.exe` / `.msi` / `.dll`** — reads the file's embedded Windows version
   resource (`ProductVersion`), the same info you'd see in the file's
-  Properties → Details tab in Windows Explorer. Not every installer embeds
-  one — if it doesn't, this falls through to the next method.
+  Properties → Details tab in Windows Explorer. If there isn't one, this
+  falls through to the next method. It hasn't been tested against a real
+  vendor installer.
 - **Anything else** — falls back to spotting a version-shaped number in the
-  filename itself (e.g. `hp_upd_7.2.0.exe` → `7.2.0`), which works for most
-  real-world vendor installers since they're almost always named that way.
+  filename itself (e.g. `hp_upd_7.2.0.exe` → `7.2.0`), so treat it as a
+  guess.
 
-The Drivers table's "Detected via" column tells you which method actually
-found it, so you're never guessing whether a version is real or made up.
+The Drivers table's "Detected via" column tells you which method found it.
 
-Each printer on the Printers tab now has a **Driver** dropdown listing every
+Each printer on the Printers page has a **Driver** dropdown listing every
 uploaded driver — pick one to associate it with that printer, or "No driver
-assigned" to clear it. This is purely a management/bookkeeping association
-for now (see the limitation above about the agent not installing OEM drivers
-yet), but it's real state stored server-side, not cosmetic.
+assigned" to clear it. The server stores this, but the agent doesn't use it
+yet.
 
-## Known limitations (by design, for this stage)
+## Known limitations
 
-- Real SSO login (Google Workspace / Microsoft 365) is implemented — see
-  `SSO_SETUP.md` to configure it. Until you set it up (or create a local
-  account), the admin console stays open with no login required.
-- Two account roles now exist: **admin** (full access) and **user**
-  (read-only — can view printers, drivers, devices, and job stats, but
-  can't add/edit/delete anything or manage other accounts). The very first
-  account ever created always becomes admin, so you can never end up with
-  zero admins. Local accounts (email/password, no SSO needed) work
-  independently of Google/Microsoft being configured — manage them from the
-  Users tab.
-- **Role changes take effect on that person's next login, not immediately**
-  — role is cached in the session cookie rather than re-checked from the
-  database on every request. If you demote someone, their current session
-  keeps working with the old role until they log out and back in (or the
-  session expires).
-- Driver version detection and printer-driver assignment work for real (see
-  below) — but the agent still doesn't *install* the uploaded OEM driver package
-  itself (running the vendor's installer, importing a PPD into CUPS). It currently
-  installs printers via driverless IPP Everywhere or a raw queue instead. See
-  `agent/README.md` for what real OEM installation would involve.
-- Codes are permanent and reusable by design (easy to onboard a team), but that also
-  means anyone who has the code can pair indefinitely until it's regenerated.
-- SQLite + local file storage only; not meant for multi-user/production use yet.
-- No tests yet — this is for manual click-through and bug-finding.
+**Security**
 
-## Bug reports / notes while testing
+- **Removing or demoting an account doesn't end its current session.** The
+  role is stored in the sign-in cookie, so a deleted or demoted admin keeps
+  admin access until they sign out or the cookie expires, 14 days after they
+  signed in. To end every session at once, change `SESSION_SECRET_KEY` and
+  restart the server.
+- Quick codes never expire and can be reused. Anyone who has one can pair
+  until an admin regenerates it.
+- Pairing (`POST /api/pair`) and job reports (`POST /api/print-jobs`) need no
+  sign-in, because the agent has none. There is no rate limit on them or on
+  sign-in attempts.
+- The server speaks plain HTTP. Put it behind an HTTPS reverse proxy for
+  anything beyond a trusted test network, and don't expose it to the internet.
 
-Jot down anything that breaks, feels wrong, or is missing here as you go:
+**Features**
 
--
--
--
+- The agent doesn't install uploaded vendor drivers. See
+  [`agent/README.md`](agent/README.md).
+- Google and Microsoft sign-in have only been tested against a local fake
+  provider. See [`SSO_SETUP.md`](SSO_SETUP.md) for known problems.
+- A printer's status always reads "online". The server doesn't check it.
+- The console loads its icons from a public CDN, so they're missing on
+  networks without internet access.
+- Storage is SQLite and local files, on one server.
 
 ## Development
-`make setup && make test` — see `CLAUDE.md` and `docs/` for architecture, testing workflow and roadmap.
+
+`make setup && make test` installs everything and runs the test suite (Linux
+and macOS). See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to report bugs and
+send changes, and [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's planned.
+
+## License
+
+Copyright 2026 the PrintBridge authors. Licensed under the
+[Apache License 2.0](LICENSE).

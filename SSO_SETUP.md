@@ -1,44 +1,69 @@
 # Setting up SSO (Google Workspace / Microsoft 365)
 
-Real OIDC login — I tested the entire mechanism (redirect flow, RSA-signed
-token verification, session creation, route protection, logout) end-to-end
-against a fake local OIDC provider I built for testing, since this
-environment has no network access to Google or Microsoft's actual servers.
-The integration code itself is exercised for real; what's untested is
-specifically "does it work against the real Google/Microsoft servers,"
-which you'll be the first to try.
+PrintBridge signs people in with OpenID Connect. The whole flow is tested
+automatically, but only against a local fake provider. **It has not been
+confirmed against the real Google or Microsoft servers yet**, so please report
+what you find.
 
-**You don't need a paid Google Workspace or Microsoft 365 subscription to
-set this up and test it** — a free personal Google/Microsoft account is
-enough to register an OAuth app and sign in. Workspace/M365 only matters
-later if you want to *restrict* logins to your organization's domain.
+A free personal Google account is enough to try Google sign-in. For Microsoft
+you need an Entra ID tenant of your own.
 
 ## How it works
 
-- No provider configured → the admin console stays fully open, no login
-  required (same as it's always worked). This is what happens out of the
-  box.
-- Once you set credentials for **either** provider, login becomes required
-  for the admin console. Anyone who successfully signs in gets full admin
-  access — there's no per-user role/permission system yet, just "logged in
-  or not."
-- The `/device` page and the agent's pairing/job-reporting endpoints are
-  **never** gated behind login — devices need to pair without a human
-  sitting at a browser, so that flow stays exactly as it was.
+- With no provider set up and no local account, the console is open to anyone
+  who can reach it.
+- Once **either** provider is set up, or a local account exists, the console
+  requires sign-in.
+- **The first account ever created becomes an admin.** Everyone who signs in
+  with SSO after that starts as a read-only **user**. An admin can promote
+  them on the Users page.
+- PrintBridge **does not restrict sign-in by email domain**. Anyone your
+  Google or Microsoft app lets through gets a read-only account, which can see
+  printers and their quick codes. Restrict access on the provider's side, as
+  described below.
+- The `/device` page and the agent's pairing and job-report endpoints never
+  require sign-in.
+
+## Before you start
+
+1. **Create a local admin account first**, on the Users page. If you set up
+   SSO on an empty server, the first person to sign in becomes the admin, and
+   you can no longer create a local account without signing in.
+2. **Use a different email for that local account** than the one you'll use
+   for SSO. Each email can belong to only one account, and signing in through
+   a second method with the same email currently fails with a server error.
+3. **Set up HTTPS and a domain name**, unless you're only testing on the
+   server itself. [Google](https://developers.google.com/identity/protocols/oauth2/web-server)
+   and [Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)
+   accept plain `http://` redirect addresses only for `localhost`, and Google
+   also refuses raw IP addresses. An address like `http://192.168.1.10:8000`
+   won't work.
+
+### Behind an HTTPS reverse proxy
+
+The proxy must pass on the original `Host` header and set
+`X-Forwarded-Proto: https`. Then tell the server to trust the proxy:
+
+```
+FORWARDED_ALLOW_IPS=<the proxy's IP address>
+```
+
+Without this, PrintBridge sends the provider an `http://` redirect address and
+sign-in fails. Only list a proxy you control.
 
 ## Google Workspace setup
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com) and
    create a new project (or use an existing one).
 2. Left sidebar → APIs & Services → OAuth consent screen. Choose "External"
-   user type (unless you specifically have a Workspace org and want
-   "Internal"). Fill in the required fields (app name, your email) — you
+   user type, or "Internal" if you have a Workspace organization and want
+   to let in only its members. Fill in the required fields (app name, your email) — you
    can leave most fields at their defaults for testing.
 3. APIs & Services → Credentials → Create Credentials → OAuth client ID.
    - Application type: **Web application**
-   - Authorized redirect URI: `http://<your-server-address>:8000/auth/callback/google`
-     (use your actual server's address — TrueNAS IP, domain, whatever
-     you're running this on)
+   - Authorized redirect URI: `https://<your-domain>/auth/callback/google`
+     (or `http://localhost:8000/auth/callback/google` for a test on the
+     server itself)
 4. Copy the **Client ID** and **Client Secret** it gives you.
 5. Set these as environment variables wherever the server runs:
    ```
@@ -50,11 +75,12 @@ later if you want to *restrict* logins to your organization's domain.
 
 1. Go to [portal.azure.com](https://portal.azure.com) → Microsoft Entra ID
    → App registrations → New registration.
-2. Name it anything. Under "Supported account types," choose based on who
-   should be able to log in (personal Microsoft accounts, any
-   organization, or just your own org).
+2. Name it anything. Under "Supported account types," choose accounts in
+   **your own organization only**. The multi-organization options aren't
+   expected to work yet (see the note below).
 3. Redirect URI: platform **Web**, URI:
-   `http://<your-server-address>:8000/auth/callback/microsoft`
+   `https://<your-domain>/auth/callback/microsoft`
+   (or `http://localhost:8000/auth/callback/microsoft` for a local test)
 4. After creating it, note the **Application (client) ID** and
    **Directory (tenant) ID** from the Overview page.
 5. Left sidebar → Certificates & secrets → New client secret. Copy the
@@ -63,8 +89,13 @@ later if you want to *restrict* logins to your organization's domain.
    ```
    MICROSOFT_CLIENT_ID=<application client id>
    MICROSOFT_CLIENT_SECRET=<client secret value>
-   MICROSOFT_TENANT_ID=<directory tenant id, or "common" for any Microsoft account>
+   MICROSOFT_TENANT_ID=<directory (tenant) id>
    ```
+
+**Always set `MICROSOFT_TENANT_ID` to your own tenant ID.** If you leave it
+out, the server uses `common`, and sign-in is expected to fail: Microsoft's
+tokens then name the person's own tenant as the issuer, which doesn't match the
+issuer PrintBridge checks for.
 
 ## Setting the session secret
 
@@ -86,9 +117,14 @@ services:
   printbridge:
     # ...existing config...
     environment:
+      # Google, Microsoft or both
       - GOOGLE_CLIENT_ID=...
       - GOOGLE_CLIENT_SECRET=...
+      - MICROSOFT_CLIENT_ID=...
+      - MICROSOFT_CLIENT_SECRET=...
+      - MICROSOFT_TENANT_ID=...
       - SESSION_SECRET_KEY=...
+      - FORWARDED_ALLOW_IPS=...   # only behind a reverse proxy
 ```
 
 **TrueNAS Custom App**: look for an "Environment Variables" section in the
@@ -105,12 +141,15 @@ $env:GOOGLE_CLIENT_SECRET="..."
 ## If it doesn't work
 
 - **Redirect URI mismatch errors** from Google/Microsoft almost always mean
-  the URI registered in their console doesn't exactly match
-  `http://<your-address>:<port>/auth/callback/google` (or `/microsoft`) —
-  check for http vs https, trailing slashes, or a wrong port.
-- **"Sign-in didn't complete" on the login page** — this is a real error
-  message the app shows for OAuth failures (state mismatches, expired
-  flows) instead of crashing; just try signing in again.
-- Send me whatever error message or screenshot you get and I'll help debug
-  it from there — this part I genuinely can't pre-verify further from my
-  side.
+  the URI registered in their console doesn't exactly match the one
+  PrintBridge sent. Check for http vs https, trailing slashes, or a wrong
+  port. If PrintBridge sends `http://` behind an HTTPS proxy, see
+  [Behind an HTTPS reverse proxy](#behind-an-https-reverse-proxy).
+- **"Sign-in didn't complete" on the login page** means the sign-in request
+  expired or didn't match. Try again.
+- **"Internal Server Error" after signing in with Microsoft** can mean
+  `MICROSOFT_TENANT_ID` is missing or set to `common`.
+- **"Internal Server Error" after signing in** can also mean a local account,
+  or an account from the other provider, already uses that email.
+- For anything else, open an issue with the error message and the server log.
+  Remove client secrets and email addresses first.
