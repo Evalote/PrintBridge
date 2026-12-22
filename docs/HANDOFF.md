@@ -30,5 +30,5 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 | Windows install | ✅ confirmed manually; ❌ not automated |
 | Windows job reader (event 307) | ❌ untested |
 | PE ProductVersion detection on real installer | ❌ untested |
-| Admin UI in a real browser (clicks, icon CDN) | ❌ never; only served HTML + API checked |
+| Admin UI in a real browser | ✅ Chromium, `tests/test_admin_ui.py` (main actions, filters, chart, window widths) |
 | Docker image build | ✅ via GitHub Actions (green earlier) |

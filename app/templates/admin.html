@@ -1,121 +1,149 @@
+{% import "_macros.html" as ui with context %}
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>PrintBridge — Admin</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
-</head>
+<head>{{ ui.head("Admin") }}</head>
 <body>
   <div class="app-shell">
 
     <div class="sidebar">
-      <div class="sidebar-header">
-        <div class="mark"><i class="ti ti-printer"></i></div>
-        <div class="brand">PrintBridge</div>
-      </div>
+      {{ ui.brand() }}
       <nav class="sidebar-nav">
-        <button class="nav-item active" data-page="dashboard" onclick="showPage('dashboard')">
-          <i class="ti ti-layout-grid"></i> Dashboard
-        </button>
-        <button class="nav-item" data-page="printers" onclick="showPage('printers')">
-          <i class="ti ti-printer"></i> Printers
-        </button>
-        <button class="nav-item" data-page="drivers" onclick="showPage('drivers')">
-          <i class="ti ti-device-floppy"></i> Drivers
-        </button>
-        <button class="nav-item" data-page="devices" onclick="showPage('devices')">
-          <i class="ti ti-devices"></i> Devices
-        </button>
+        {% set pages = [("dashboard", "layout-grid", "Dashboard"), ("printers", "printer", "Printers"),
+                        ("drivers", "file-text", "Drivers"), ("devices", "devices", "Devices")] %}
         {% if user_role == 'admin' %}
-        <button class="nav-item" data-page="google" onclick="showPage('google')">
-          <i class="ti ti-brand-google"></i> Google Workspace
-        </button>
-        <button class="nav-item" data-page="microsoft" onclick="showPage('microsoft')">
-          <i class="ti ti-brand-windows"></i> Microsoft 365
-        </button>
-        <button class="nav-item" data-page="local-users" onclick="showPage('local-users')">
-          <i class="ti ti-users"></i> Users
-        </button>
+        {% set pages = pages + [("google", "brand-google", "Google Workspace"),
+                                ("microsoft", "brand-windows", "Microsoft 365"), ("local-users", "users", "Users")] %}
         {% endif %}
+        {% for id, icon, label in pages %}
+        <button class="nav-item{{ ' active' if loop.first }}" data-page="{{ id }}" onclick="showPage('{{ id }}')">{{ ui.icon(icon) }} {{ label }}</button>
+        {% endfor %}
       </nav>
-      <div class="sidebar-footer" style="flex-direction:column; align-items:flex-start; gap:6px">
+      <div class="sidebar-footer">
         {% if user %}
-        <div style="display:flex; align-items:center; gap:6px; width:100%">
-          <i class="ti ti-shield-check" style="color:var(--accent)"></i>
-          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ user.name }}</span>
+        <div class="account">
+          <span class="avatar" aria-hidden="true">{{ (user.name or user.email or "?")[0]|upper }}</span>
+          <div><strong>{{ user.name or user.email }}</strong>{{ "Administrator" if user_role == "admin" else "Regular user" }}</div>
         </div>
-        <a href="/auth/logout" style="color:var(--text-muted); font-size:12px; text-decoration:none">Sign out</a>
         {% else %}
-        <div style="display:flex; align-items:center; gap:6px">
-          <i class="ti ti-shield-check"></i>
-          <span>Open access — SSO not set up</span>
+        <div class="account">
+          <span class="avatar">{{ ui.icon("alert-triangle") }}</span>
+          <div><strong>Open access</strong>Anyone can make changes{% if user_role == "admin" %}. <a href="#local-users">Add an account</a>{% endif %}</div>
         </div>
         {% endif %}
-        <span style="color:var(--text-muted); font-size:12px">Version {{ app_version }}</span>
+        <div class="sidebar-links">
+          <span>Version {{ app_version }}</span>
+          {% if user %}<a href="/auth/logout">{{ ui.icon("logout") }} Sign out</a>{% endif %}
+        </div>
       </div>
     </div>
 
     <div class="main-content">
+      <div class="topbar">
+        <div class="crumbs">Admin<span>/</span><strong id="crumb">Dashboard</strong></div>
+        <div class="row">
+          <span class="badge" id="server-status" role="status"><span class="dot"></span><span>Connecting…</span></span>
+          <button class="secondary square" id="theme-button" onclick="switchTheme()">{{ ui.icon("moon") }}</button>
+        </div>
+      </div>
+      <div class="pages">
 
       <!-- Dashboard -->
       <section class="page-section active" id="page-dashboard">
-        <div class="page-header"><h1>Dashboard</h1></div>
+        <div class="page-header">
+          <div><h1>Dashboard</h1><p class="sub">Your printers, the computers that use them, and what gets printed</p></div>
+          <div class="row">
+            <button class="secondary" onclick="goPairDevice()">{{ ui.icon("devices") }} Connect a computer</button>
+            {% if user_role == 'admin' %}<button onclick="goAddPrinter()">{{ ui.icon("plus") }} Add printer</button>{% endif %}
+          </div>
+        </div>
         <div class="stat-grid">
+          {% for id, icon, label in [("printers", "printer", "Printers"), ("devices", "devices", "Paired devices"),
+                                     ("drivers", "database", "Drivers stored"), ("jobs", "file-description", "Print jobs")] %}
           <div class="stat-card">
-            <div class="stat-top"><span class="stat-label">Printers</span><i class="ti ti-printer stat-icon"></i></div>
-            <div class="stat-value" id="stat-printers">—</div>
-            <div class="stat-sub" id="stat-printers-sub">&nbsp;</div>
+            <div class="stat-top"><span>{{ label }}</span>{{ ui.icon(icon) }}</div>
+            <div class="stat-value" id="stat-{{ id }}">—</div>
+            <div class="stat-sub" id="stat-{{ id }}-sub">&nbsp;</div>
           </div>
-          <div class="stat-card">
-            <div class="stat-top"><span class="stat-label">Paired devices</span><i class="ti ti-devices stat-icon"></i></div>
-            <div class="stat-value" id="stat-devices">—</div>
-            <div class="stat-sub">&nbsp;</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-top"><span class="stat-label">Drivers stored</span><i class="ti ti-device-floppy stat-icon"></i></div>
-            <div class="stat-value" id="stat-drivers">—</div>
-            <div class="stat-sub">&nbsp;</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-top"><span class="stat-label">Print jobs</span><i class="ti ti-file-description stat-icon"></i></div>
-            <div class="stat-value" id="stat-jobs">—</div>
-            <div class="stat-sub" id="stat-jobs-sub">&nbsp;</div>
-          </div>
+          {% endfor %}
         </div>
-        <div class="card" id="job-breakdown-card" style="display:none">
-          <div class="card-header"><h3>Print jobs by printer</h3></div>
-          <div class="table-wrap">
-          <table id="jobs-by-printer-table">
-            <thead><tr><th>Printer</th><th>Jobs</th></tr></thead>
-            <tbody></tbody>
-          </table>
-          </div>
+        <div class="card empty-state" id="dashboard-empty-state" hidden>
+          {{ ui.icon("printer") }}
+          <h3>Start with your first printer</h3>
+          <p class="sub">{% if user_role == 'admin' %}<a href="#printers" onclick="goAddPrinter()">Add a printer</a> to get a quick code, then use the code to connect computers.{% else %}Ask an admin to add one.{% endif %}</p>
         </div>
-        <div class="card" id="dashboard-help-card">
-          <div class="card-header"><h3 id="dashboard-help-title">Getting a device connected</h3></div>
-          <p class="hint" style="margin-top:0" id="dashboard-help-text">
-            Open the <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener" style="color:var(--accent)">downloads page</a>
-            on the computer you want to add and get the <strong>PrintBridge client</strong> for Windows or Linux. Run it, then enter
-            this server's address (<code>{{ request.base_url }}</code>) and a printer's quick code, which you can copy from
-            the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
-          </p>
+        <div class="split">
+          <div>
+            <div class="card">
+              <div class="card-header">
+                <div><h3>Print jobs over time</h3><p class="sub small" id="chart-total">&nbsp;</p></div>
+                <div class="segmented" role="group" aria-label="Period" id="chart-range">
+                  <button data-range="day" onclick="setChartRange(this.dataset.range)" aria-pressed="false">24 hours</button>
+                  <button data-range="week" onclick="setChartRange(this.dataset.range)" aria-pressed="true">7 days</button>
+                  <button data-range="month" onclick="setChartRange(this.dataset.range)" aria-pressed="false">30 days</button>
+                </div>
+              </div>
+              <div class="chart" id="jobs-chart"></div>
+            </div>
+            <div class="card flush">
+              <div class="card-header"><h3>Recent print jobs</h3>
+                <button class="link" id="jobs-more" onclick="toggleAllJobs()" hidden>Show more</button></div>
+              <div class="table-wrap">
+              <table id="recent-jobs-table">
+                <thead><tr><th>Document</th><th>Printer</th><th>Computer</th><th class="num">Pages</th><th>Status</th><th class="end">Finished</th></tr></thead>
+                <tbody></tbody>
+              </table>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="card">
+              <div class="card-header"><h3>{{ ui.icon("devices") }} Connect a computer</h3></div>
+              {{ ui.connect_steps() }}
+            </div>
+            <div class="card">
+              <div class="card-header"><h3>{{ ui.icon("shield-check") }} Sign-in and clients</h3></div>
+              <div class="status-list">
+                {% for id, icon, label in [("google", "brand-google", "Google Workspace"), ("microsoft", "brand-windows", "Microsoft 365")] %}
+                <div><span>{{ ui.icon(icon) }}{{ label }}</span>
+                  {% if id in providers %}<span class="badge online"><span class="dot"></span>Configured</span>{% else %}<span class="muted">Not configured</span>{% endif %}</div>
+                {% endfor %}
+                <div><span>{{ ui.icon("device-desktop") }}Computers with access</span><span id="active-devices">—</span></div>
+              </div>
+            </div>
+            <div class="card flush" id="job-breakdown-card" hidden>
+              <div class="card-header"><h3>Print jobs by printer</h3></div>
+              <div class="table-wrap">
+              <table id="jobs-by-printer-table">
+                <thead><tr><th>Printer</th><th class="num">Jobs</th></tr></thead>
+                <tbody></tbody>
+              </table>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
       <!-- Printers -->
       <section class="page-section" id="page-printers">
         <div class="page-header">
-          <h1>Printers</h1>
+          <div><h1>Printers</h1><p class="sub">Each printer has a permanent quick code that computers use to install it</p></div>
         </div>
 
-        <div class="card" id="printers-empty-state" style="display:none; text-align:center; padding:40px 20px">
-          <i class="ti ti-printer" style="font-size:32px; color:var(--text-muted)"></i>
-          <h3 style="margin:12px 0 4px; color:var(--text)">No printers yet</h3>
-          <p class="hint" style="margin-top:0">Add your first printer below to get a pairing code and start connecting devices.</p>
+        <div class="card empty-state" id="printers-empty-state" hidden>
+          {{ ui.icon("printer") }}
+          <h3>No printers yet</h3>
+          <p class="sub">{% if user_role == 'admin' %}Add your first printer below to get a quick code and start connecting computers.{% else %}Ask an admin to add one.{% endif %}</p>
         </div>
 
-        <div class="card" id="printers-table-card">
+        <div class="card flush" id="printers-table-card">
+          <div class="toolbar">
+            <div class="search">{{ ui.icon("search") }}<input type="search" id="printers-search" oninput="render()" placeholder="Search printers…" aria-label="Search printers by name, location, address or code"></div>
+            <select id="printers-status" onchange="render()" aria-label="Filter by status">
+              <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option>
+            </select>
+            <select id="printers-driver" onchange="render()" aria-label="Filter by driver"></select>
+            <button class="secondary" onclick="exportPrinters()">{{ ui.icon("download") }} Export</button>
+          </div>
           <div class="table-wrap">
           <table id="printers-table">
             <thead><tr><th>Name</th><th>Location</th><th>Address</th><th>Driver</th><th>Status</th><th>Quick code</th><th></th></tr></thead>
@@ -125,13 +153,13 @@
         </div>
         {% if user_role == 'admin' %}
         <div class="card">
-          <div class="card-header"><h3>Add a printer</h3></div>
-          <div class="row">
-            <input id="p-name" placeholder="Printer name" style="flex:1">
-            <input id="p-location" placeholder="Location" style="flex:1">
-            <input id="p-uri" placeholder="Address, e.g. ipp://192.168.1.50/ipp/print" style="flex:1.5">
-            <button class="icon-btn" onclick="addPrinter()"><i class="ti ti-plus"></i> Add printer</button>
-          </div>
+          <div class="card-header"><h3>{{ ui.icon("plus") }} Add a printer</h3></div>
+          <form class="form-row" onsubmit="addPrinter(event)">
+            <label class="field">Printer name<input id="p-name" placeholder="e.g. Office LaserJet" required></label>
+            <label class="field">Location<input id="p-location" placeholder="e.g. Floor 2, Room 204"></label>
+            <label class="field">Address<input id="p-uri" placeholder="e.g. ipp://192.168.1.50/ipp/print"></label>
+            <button type="submit">{{ ui.icon("plus") }} Add printer</button>
+          </form>
           <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). A plain IP address works too. Check the printer's network settings page or ask your network admin if you're not sure.</p>
         </div>
         {% endif %}
@@ -139,158 +167,163 @@
 
       <!-- Drivers -->
       <section class="page-section" id="page-drivers">
-        <div class="page-header"><h1>Drivers</h1></div>
-        <div class="card">
-          <div class="table-wrap">
-          <table id="drivers-table">
-            <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th><th>Installs on</th></tr></thead>
-            <tbody></tbody>
-          </table>
+        <div class="page-header"><div><h1>Drivers</h1><p class="sub">Driver packages from printer makers, ready to assign to a printer</p></div></div>
+        <div class="{{ 'split' if user_role == 'admin' }}">
+          <div class="card flush">
+            <div class="toolbar">
+              <div class="search">{{ ui.icon("search") }}<input type="search" id="drivers-search" oninput="render()" placeholder="Search drivers…" aria-label="Search drivers by name, vendor or version"></div>
+              <select id="drivers-vendor" onchange="render()" aria-label="Filter by vendor"></select>
+              <select id="drivers-installs" onchange="render()" aria-label="Filter by where it installs">
+                <option value="">All packages</option><option value="windows">Installs on Windows</option><option value="stored">Stored only</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+            <table id="drivers-table">
+              <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th><th>Installs on</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            </div>
           </div>
+          {% if user_role == 'admin' %}
+          <div>
+            <div class="card">
+              <div class="card-header"><h3>{{ ui.icon("cloud-upload") }} Upload a driver package</h3></div>
+              <form class="form" onsubmit="uploadDriver(event)">
+                <div class="dropzone" id="dropzone">
+                  {{ ui.icon("cloud-upload") }}
+                  <strong id="d-file-name">Drop a file here, or click to browse</strong>
+                  <span class="muted small" id="d-file-hint">Best: a .zip with the driver's .inf file</span>
+                  <input type="file" id="d-file" onchange="showChosenFile()" aria-label="Driver package" required>
+                </div>
+                <label class="field">Vendor<input id="d-vendor" placeholder="e.g. Brother" required></label>
+                <label class="field">Version<input id="d-version" placeholder="Optional, detected if left blank"></label>
+                <button type="submit" id="d-submit">{{ ui.icon("upload") }} Upload</button>
+                <p class="error" id="d-error" style="margin:0" role="alert" hidden></p>
+              </form>
+            </div>
+            <div class="card tinted">
+              <div class="card-header"><h3>{{ ui.icon("info-circle") }} How driver installs work</h3></div>
+              <ul>
+                <li><strong>For Windows, upload a .zip with the .inf file</strong>
+                  Include the files next to it. Vendors often call this the "basic", "INF" or "IT administrator" download. Then assign it to a printer.</li>
+                <li><strong>Other files are only stored</strong>
+                  Setup programs (.exe, .msi) and Mac or Linux drivers aren't installed yet.</li>
+                <li><strong>Versions are detected for you</strong>
+                  From the driver file itself, or a version-shaped number in the filename as a last resort.</li>
+              </ul>
+            </div>
+          </div>
+          {% endif %}
         </div>
-        {% if user_role == 'admin' %}
-        <div class="card">
-          <div class="card-header"><h3>Upload a driver package</h3></div>
-          <form class="row" onsubmit="uploadDriver(event)">
-            <input type="file" id="d-file" required>
-            <input id="d-vendor" placeholder="Vendor" required style="flex:1">
-            <input id="d-version" placeholder="Version (optional)" style="flex:1">
-            <button class="icon-btn" type="submit"><i class="ti ti-upload"></i> Upload</button>
-          </form>
-          <p class="hint">Download driver installers from the manufacturer's site, then upload the package here — <strong>.zip downloads are
-          unpacked automatically</strong>, and the real installer file inside is found and used for version detection. Leave version blank
-          and PrintBridge will try to detect it automatically — from the file's embedded version info (.exe, .msi), the PPD header
-          (.ppd), or a version-shaped number in the filename as a last resort.</p>
-          <p class="hint">To have the agent install a driver on Windows, upload a <strong>.zip that contains the driver's .inf file</strong>
-          and the files next to it (vendors often call this the "basic", "INF" or "IT administrator" download), then assign it to a
-          printer. Setup programs (.exe, .msi) and Mac or Linux drivers are stored but not installed yet.</p>
-        </div>
-        {% endif %}
       </section>
 
       <!-- Devices -->
       <section class="page-section" id="page-devices">
-        <div class="page-header"><h1>Paired devices</h1></div>
-        <div class="card">
-          <div class="table-wrap">
-          <table id="devices-table">
-            <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th><th>Access</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
+        <div class="page-header"><div><h1>Paired devices</h1><p class="sub">Computers that have used a quick code</p></div></div>
+        <div class="split">
+          <div class="card flush">
+            <div class="toolbar">
+              <div class="search">{{ ui.icon("search") }}<input type="search" id="devices-search" oninput="render()" placeholder="Search devices…" aria-label="Search devices by name, system or printer"></div>
+              <select id="devices-os" onchange="render()" aria-label="Filter by operating system"></select>
+              <select id="devices-status" onchange="render()" aria-label="Filter by access">
+                <option value="">Any access</option><option value="active">Active</option><option value="revoked">Revoked</option><option value="needs_pairing">Needs to pair again</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+            <table id="devices-table">
+              <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th><th>Access</th><th>Paired</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+            </div>
+          </div>
+          <div>
+            <div class="card" id="pair-card">
+              <div class="card-header"><h3>{{ ui.icon("devices") }} Connect a computer</h3></div>
+              {{ ui.connect_steps() }}
+            </div>
+            <div class="card tinted">
+              <div class="card-header"><h3>{{ ui.icon("shield-check") }} What revoking does</h3></div>
+              <p>The computer can't report print jobs or download drivers until it pairs again. Printers already installed on it keep working, because it prints to them directly.</p>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- Google Workspace -->
       {% if user_role == 'admin' %}
-      <section class="page-section" id="page-google">
-        <div class="page-header"><h1>Google Workspace</h1></div>
-        <div class="card" style="max-width:480px">
-          <div class="card-header"><h3>Status</h3></div>
-          <div class="row" style="justify-content:space-between; padding:4px 0">
-            <span class="row" style="gap:8px"><i class="ti ti-brand-google"></i> Google sign-in</span>
-            {% if "google" in providers %}
-            <span class="badge online"><span class="dot"></span>Configured</span>
-            {% else %}
-            <span style="font-size:12px; color:var(--text-muted)">Not configured</span>
-            {% endif %}
-          </div>
-          {% if "google" in providers %}
-          <p class="hint">Users can sign in with a Google account from the <a href="/login" style="color:var(--accent)">login page</a>.</p>
-          {% else %}
-          <p class="hint">Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Google Cloud OAuth
-          app and the exact environment variables to set (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code>).</p>
-          {% endif %}
-        </div>
-        <div class="card" style="max-width:480px">
-          <div class="card-header"><h3>Signed in via Google</h3></div>
-          <div class="table-wrap">
-          <table id="google-users-table">
-            <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
-            <tbody></tbody>
-          </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- Microsoft 365 -->
-      <section class="page-section" id="page-microsoft">
-        <div class="page-header"><h1>Microsoft 365</h1></div>
-        <div class="card" style="max-width:480px">
-          <div class="card-header"><h3>Status</h3></div>
-          <div class="row" style="justify-content:space-between; padding:4px 0">
-            <span class="row" style="gap:8px"><i class="ti ti-brand-windows"></i> Microsoft sign-in</span>
-            {% if "microsoft" in providers %}
-            <span class="badge online"><span class="dot"></span>Configured</span>
-            {% else %}
-            <span style="font-size:12px; color:var(--text-muted)">Not configured</span>
-            {% endif %}
-          </div>
-          {% if "microsoft" in providers %}
-          <p class="hint">Users can sign in with a Microsoft account from the <a href="/login" style="color:var(--accent)">login page</a>.</p>
-          {% else %}
-          <p class="hint">Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Azure app
-          registration and the exact environment variables to set (<code>MICROSOFT_CLIENT_ID</code> /
-          <code>MICROSOFT_CLIENT_SECRET</code> / <code>MICROSOFT_TENANT_ID</code>).</p>
-          {% endif %}
-        </div>
-        <div class="card" style="max-width:480px">
-          <div class="card-header"><h3>Signed in via Microsoft</h3></div>
-          <div class="table-wrap">
-          <table id="microsoft-users-table">
-            <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
-            <tbody></tbody>
-          </table>
-          </div>
-        </div>
-      </section>
+      <!-- Google Workspace, Microsoft 365 -->
+      {% set google_setup %}Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Google Cloud OAuth
+        app and the exact environment variables to set (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code>).{% endset %}
+      {% set microsoft_setup %}Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Azure app
+        registration and the exact environment variables to set (<code>MICROSOFT_CLIENT_ID</code> /
+        <code>MICROSOFT_CLIENT_SECRET</code> / <code>MICROSOFT_TENANT_ID</code>).{% endset %}
+      {{ ui.sso_page("google", "Google Workspace", "brand-google", "google" in providers, google_setup) }}
+      {{ ui.sso_page("microsoft", "Microsoft 365", "brand-windows", "microsoft" in providers, microsoft_setup) }}
 
       <!-- Local users -->
       <section class="page-section" id="page-local-users">
-        <div class="page-header"><h1>Users</h1></div>
-        <div class="card" style="max-width:520px">
-          <div class="card-header"><h3>All accounts</h3></div>
-          <div class="table-wrap">
-          <table id="all-users-table">
-            <thead><tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Last login</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
+        <div class="page-header"><div><h1>Users</h1><p class="sub">Who can sign in to this console, and what they can change</p></div></div>
+        <div class="split">
+          <div class="card flush">
+            <div class="card-header"><h3>All accounts</h3></div>
+            <div class="table-wrap">
+            <table id="all-users-table">
+              <thead><tr><th>Name</th><th>Sign-in method</th><th>Role</th><th>Last login</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+            </div>
+            <p class="hint">Role changes and removals take effect immediately, even if that person is logged in.</p>
           </div>
-          <p class="hint">Role changes and removals take effect immediately, even if that person
-          is logged in.</p>
-        </div>
-        <div class="card" style="max-width:420px">
-          <div class="card-header"><h3>Create a local account</h3></div>
-          <p class="hint" style="margin-top:0">For anyone who doesn't want to use Google or Microsoft sign-in —
-          works independently of SSO being set up.</p>
-          <div style="display:flex; flex-direction:column; gap:8px">
-            <input id="lu-email" type="email" placeholder="Email">
-            <input id="lu-name" placeholder="Name (optional)">
-            <input id="lu-password" type="password" placeholder="Password (min. 8 characters)">
-            <select id="lu-role">
-              <option value="user">Regular user (view only)</option>
-              <option value="admin">Admin (full access)</option>
-            </select>
-            <button class="icon-btn" onclick="createLocalUser()" style="justify-content:center"><i class="ti ti-user-plus"></i> Create account</button>
+          <div class="card">
+            <div class="card-header"><h3>{{ ui.icon("user-plus") }} Create a local account</h3></div>
+            <div class="form">
+              <label class="field">Email<input id="lu-email" type="email"></label>
+              <label class="field">Name<input id="lu-name" placeholder="Optional"></label>
+              <label class="field">Password<input id="lu-password" type="password" placeholder="At least 8 characters" autocomplete="new-password"></label>
+              <label class="field">Role<select id="lu-role">
+                <option value="user">Regular user (view only)</option>
+                <option value="admin">Admin (full access)</option>
+              </select></label>
+              <button onclick="createLocalUser()">{{ ui.icon("user-plus") }} Create account</button>
+              <p class="error" id="lu-error" style="margin:0" role="alert" hidden></p>
+            </div>
+            <p class="hint">Works without Google or Microsoft sign-in.
+            {% if not user %}Creating the first account turns on login for this console, which is open to everyone right now.{% endif %}</p>
           </div>
-          <p class="hint" id="lu-error" style="color:#E24B4A; display:none"></p>
-          {% if not providers %}
-          <p class="hint">Creating the first account here will turn on login for this console — right now it's
-          running in open access mode.</p>
-          {% endif %}
         </div>
       </section>
       {% endif %}
 
+      </div>
     </div>
   </div>
 
 <script>
+const PAGE_TITLES = Object.fromEntries(
+  [...document.querySelectorAll('.nav-item')].map(el => [el.dataset.page, el.textContent.trim()]));
+
 function showPage(page) {
-  document.querySelectorAll('.page-section').forEach(el => el.classList.remove('active'));
-  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-  document.getElementById(`page-${page}`).classList.add('active');
-  document.querySelector(`.nav-item[data-page="${page}"]`).classList.add('active');
+  if (!(page in PAGE_TITLES)) page = 'dashboard';
+  document.querySelectorAll('.page-section').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  document.getElementById('crumb').textContent = PAGE_TITLES[page];
+  // Keeps the page in the address, so reloading stays on it and Back works.
+  if (location.hash.slice(1) !== page) location.hash = page;
+}
+window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
+
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v={{ static_version }}#${name}"/></svg>`;
+}
+
+function switchTheme() {
+  toggleTheme();
+  showThemeButton();
+}
+function showThemeButton() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const button = document.getElementById('theme-button');
+  button.innerHTML = icon(dark ? 'sun' : 'moon');
+  button.title = dark ? 'Switch to light colors' : 'Switch to dark colors';
 }
 
 // If the session expires or was never established, any API call will come
@@ -315,6 +348,11 @@ let driversCache = [];
 let printersCache = [];
 let usersCache = [];
 let devicesCache = [];
+let jobSummary = { total: 0, by_printer: [] };
+let jobHistory = [];
+let recentJobs = [];
+let showAllJobs = false;
+let chartRange = 'week';
 let editingPrinterId = null;
 
 function escapeHtml(str) {
@@ -350,12 +388,12 @@ function driverModelHtml(printer) {
   const driver = driversCache.find(d => d.id === printer.driver_id);
   if (!driver) return '';
   const names = driver.windows_models;
-  const note = (text, color) => `<div style="font-size:11px; color:var(${color}); margin-top:2px">${text}</div>`;
-  if (driver.problem) return note(`Can't be installed: ${escapeHtml(driver.problem)}.`, '--amber');
-  if (names.length === 1) return note(escapeHtml(names[0]), '--text-muted');
+  const note = (text, kind) => `<div class="note ${kind}">${text}</div>`;
+  if (driver.problem) return note(`${icon('alert-triangle')} Can't be installed: ${escapeHtml(driver.problem)}.`, 'warn');
+  if (names.length === 1) return note(escapeHtml(names[0]), '');
   const options = names.map(n =>
     `<option value="${escapeAttr(n)}" ${n === printer.driver_model ? 'selected' : ''}>${escapeHtml(n)}</option>`);
-  return `<select onchange="setPrinterDriver(${printer.id}, '${driver.id}', this.value)" style="font-size:12px; margin-top:4px">
+  return `<select onchange="setPrinterDriver(${printer.id}, '${driver.id}', this.value)" aria-label="Windows driver">
     <option value="">Choose the Windows driver…</option>${options.join('')}</select>`;
 }
 
@@ -380,111 +418,319 @@ function setRows(tableId, html, auto) {
   table.querySelector('tbody').innerHTML = html;
 }
 
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return response.json();
+}
+
 async function refreshAll({ auto = false } = {}) {
-  const [printers, drivers, devices, jobSummary, users] = await Promise.all([
-    fetch('/api/printers').then(r => r.json()),
-    fetch('/api/drivers').then(r => r.json()),
-    fetch('/api/devices').then(r => r.json()),
-    fetch('/api/print-jobs/summary').then(r => r.json()),
-    IS_ADMIN ? fetch('/api/users').then(r => r.json()) : Promise.resolve([]),
-  ]);
-  driversCache = drivers;
-  printersCache = printers;
-  usersCache = users;
-  devicesCache = devices;
+  try {
+    [printersCache, driversCache, devicesCache, jobSummary, jobHistory, recentJobs, usersCache] = await Promise.all([
+      getJson('/api/printers'),
+      getJson('/api/drivers'),
+      getJson('/api/devices'),
+      getJson('/api/print-jobs/summary'),
+      getJson('/api/print-jobs/history?days=31'),
+      getJson('/api/print-jobs?limit=50'),
+      IS_ADMIN ? getJson('/api/users') : [],
+    ]);
+  } catch (e) {
+    showServerStatus(false);
+    return;
+  }
+  showServerStatus(true);
+  render({ auto });
+}
 
-  // Dashboard stats
-  const onlineCount = printers.filter(p => p.status === 'online').length;
-  document.getElementById('stat-printers').textContent = printers.length;
-  document.getElementById('stat-printers-sub').textContent =
-    printers.length ? `${onlineCount} online, ${printers.length - onlineCount} offline` : 'None added yet';
-  document.getElementById('stat-devices').textContent = devices.length;
-  document.getElementById('stat-drivers').textContent = drivers.length;
+function showServerStatus(ok) {
+  const badge = document.getElementById('server-status');
+  badge.className = `badge ${ok ? 'online' : 'bad'}`;
+  badge.lastElementChild.textContent = ok ? 'Server connected' : "Can't reach the server";
+}
 
-  document.getElementById('stat-jobs').textContent = jobSummary.total;
-  document.getElementById('stat-jobs-sub').textContent =
-    jobSummary.total ? 'reported by connected devices' : 'Run the agent with --watch-jobs';
+const setText = (id, text) => { document.getElementById(id).textContent = text; };
+const show = (id, visible) => { document.getElementById(id).hidden = !visible; };
+const fieldValue = id => document.getElementById(id).value;
+const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
+const emptyRow = (columns, text) => `<tr class="empty-row"><td colspan="${columns}">${text}</td></tr>`;
+
+function matches(search, ...texts) {
+  const query = search.trim().toLowerCase();
+  return texts.some(text => (text ?? '').toLowerCase().includes(query));
+}
+
+// Fills a filter's choices, but only when they changed: redrawing them would
+// close the filter while someone is choosing.
+function setFilterOptions(id, options) {
+  const select = document.getElementById(id);
+  const html = options.map(([value, label]) => `<option value="${escapeAttr(String(value))}">${escapeHtml(label)}</option>`).join('');
+  if (select.filled === html) return;
+  const chosen = select.value;
+  select.innerHTML = select.filled = html;
+  select.value = options.some(([value]) => String(value) === chosen) ? chosen : '';
+}
+
+function timeAgo(seconds) {
+  if (!seconds) return '—';
+  const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+  const text = minutes < 1 ? 'Just now'
+    : minutes < 60 ? `${minutes} min ago`
+    : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h ago`
+    : new Date(seconds * 1000).toLocaleDateString();
+  return `<span title="${escapeAttr(new Date(seconds * 1000).toLocaleString())}">${text}</span>`;
+}
+
+function render({ auto = false } = {}) {
+  renderDashboard(auto);
+  renderPrinters(auto);
+  renderDrivers(auto);
+  renderDevices(auto);
+  if (IS_ADMIN) renderUsers(auto);
+}
+
+function renderDashboard(auto) {
+  const online = printersCache.filter(p => p.status === 'online').length;
+  const active = devicesCache.filter(d => d.status === 'active').length;
+  const installable = driversCache.filter(d => !d.problem).length;
+  setText('stat-printers', printersCache.length);
+  setText('stat-printers-sub', printersCache.length ? `${online} online, ${printersCache.length - online} offline` : 'None added yet');
+  setText('stat-devices', devicesCache.length);
+  setText('stat-devices-sub', devicesCache.length ? `${active} with access` : 'None connected yet');
+  setText('stat-drivers', driversCache.length);
+  setText('stat-drivers-sub', driversCache.length ? `${installable} can be installed on Windows` : 'None uploaded yet');
+  setText('stat-jobs', jobSummary.total.toLocaleString());
+  setText('stat-jobs-sub', jobSummary.total ? 'Reported by connected computers' : 'Needs the client with --watch-jobs');
+  setText('active-devices', active);
+  show('dashboard-empty-state', printersCache.length === 0);
+
+  renderChart(auto);
+
+  const jobs = showAllJobs ? recentJobs : recentJobs.slice(0, 5);
+  show('jobs-more', recentJobs.length > 5);
+  setText('jobs-more', showAllJobs ? 'Show fewer' : 'Show more');
+  setRows('recent-jobs-table', jobs.map(j => `
+    <tr>
+      <td>${escapeHtml(j.job_name) || '<span class="muted">Untitled</span>'}</td>
+      <td>${escapeHtml(j.printer_name)}</td>
+      <td>${escapeHtml(j.device_name) || '—'}</td>
+      <td class="num">${j.pages ?? '—'}</td>
+      <td><span class="badge online">Completed</span></td>
+      <td class="end muted">${timeAgo(j.completed_at)}</td>
+    </tr>`).join('') || emptyRow(6, 'No print jobs reported yet'), auto);
 
   const printersWithJobs = jobSummary.by_printer.filter(p => p.job_count > 0);
-  document.getElementById('job-breakdown-card').style.display = printersWithJobs.length ? 'block' : 'none';
+  show('job-breakdown-card', printersWithJobs.length > 0);
   setRows('jobs-by-printer-table', printersWithJobs.map(p => `
-    <tr><td>${escapeHtml(p.printer_name)}</td><td>${p.job_count}</td></tr>`).join(''), auto);
+    <tr><td>${escapeHtml(p.printer_name)}</td><td class="num">${p.job_count}</td></tr>`).join(''), auto);
+}
 
-  // Dashboard onboarding message when there's nothing set up yet
-  const helpTitle = document.getElementById('dashboard-help-title');
-  const helpText = document.getElementById('dashboard-help-text');
-  if (printers.length === 0) {
-    helpTitle.textContent = 'Get started';
-    helpText.innerHTML = `You don't have any printers yet. <a href="#" onclick="goAddPrinter();return false" style="color:var(--accent)">Add your first printer</a> to get a pairing code and start connecting devices.`;
-  } else {
-    helpTitle.textContent = 'Getting a device connected';
-    helpText.innerHTML = `Open the <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener" style="color:var(--accent)">downloads page</a>
-      on the computer you want to add and get the <strong>PrintBridge client</strong> for Windows or Linux. Run it, then enter
-      this server's address (<code>${escapeHtml(location.origin)}</code>) and a printer's quick code, which you can copy from
-      the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
-      Add <code>--watch-jobs</code> to the client command to also report completed print jobs back here.`;
+function toggleAllJobs() {
+  showAllJobs = !showAllJobs;
+  render();
+}
+
+function setChartRange(range) {
+  chartRange = range;
+  document.querySelectorAll('#chart-range button').forEach(b => b.setAttribute('aria-pressed', b.dataset.range === range));
+  renderChart();
+}
+
+// The hours or days in the chosen period, oldest first, in the viewer's time zone.
+function chartPeriods() {
+  const hourly = chartRange === 'day';
+  const count = { day: 24, week: 7, month: 30 }[chartRange];
+  const now = new Date();
+  const startOf = back => hourly
+    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() - back)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+  return Array.from({ length: count }, (_, i) => {
+    const start = startOf(count - 1 - i), end = startOf(count - 2 - i);
+    const jobs = jobHistory
+      .filter(h => h.start * 1000 >= start && h.start * 1000 < end)
+      .reduce((sum, h) => sum + h.jobs, 0);
+    const label = start.toLocaleString([], hourly ? { hour: 'numeric' }
+      : chartRange === 'week' ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+    const fullLabel = start.toLocaleString([], hourly ? { weekday: 'short', hour: 'numeric' }
+      : { weekday: 'short', month: 'short', day: 'numeric' });
+    return { jobs, label, fullLabel };
+  });
+}
+
+function renderChart(auto = false) {
+  const chart = document.getElementById('jobs-chart');
+  const width = chart.clientWidth, height = chart.clientHeight;
+  // Hidden page, or someone is reading a bar's tooltip.
+  if (!width || (auto && (chart.matches(':hover') || chart.contains(document.activeElement)))) return;
+
+  const periods = chartPeriods();
+  const total = periods.reduce((sum, p) => sum + p.jobs, 0);
+  const rangeLabel = document.querySelector('#chart-range [aria-pressed="true"]').textContent;
+  setText('chart-total', `${plural(total, 'print job')} in the last ${rangeLabel}`);
+
+  // Round steps of 1, 2 or 5 times a power of ten, at most five of them.
+  const most = Math.max(4, ...periods.map(p => p.jobs));
+  const power = 10 ** Math.floor(Math.log10(most / 5));
+  const step = Math.max(1, [1, 2, 5, 10].map(n => n * power).find(s => most / s <= 5));
+  const top = Math.ceil(most / step) * step;
+
+  const left = 34, bottom = height - 26, plotTop = 8;
+  const slot = (width - left) / periods.length;
+  const barWidth = Math.min(44, slot * 0.6);
+  const y = value => bottom - value / top * (bottom - plotTop);
+  const labelEvery = Math.ceil(52 / slot);
+
+  let svg = '';
+  for (let value = 0; value <= top; value += step) {
+    svg += `<line class="grid" x1="${left}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>
+      <text x="${left - 8}" y="${y(value) + 4}" text-anchor="end">${value.toLocaleString()}</text>`;
+  }
+  periods.forEach((p, i) => {
+    const x = left + slot * i, middle = x + slot / 2;
+    const barTop = y(p.jobs), r = Math.min(4, bottom - barTop);
+    svg += `<g tabindex="0" role="img" data-index="${i}" data-x="${middle}" data-y="${barTop}">
+      <rect class="hit" x="${x}" y="${plotTop}" width="${slot}" height="${bottom - plotTop}"/>
+      ${p.jobs ? `<path class="bar" d="M${middle - barWidth / 2} ${bottom}V${barTop + r}q0 ${-r} ${r} ${-r}h${barWidth - 2 * r}q${r} 0 ${r} ${r}V${bottom}Z"/>` : ''}
+      ${(periods.length - 1 - i) % labelEvery === 0 ? `<text x="${middle}" y="${height - 6}" text-anchor="middle">${escapeHtml(p.label)}</text>` : ''}
+    </g>`;
+  });
+  chart.innerHTML = `<svg>${svg}</svg><div class="tooltip" hidden></div>${total ? '' :
+    '<div class="chart-empty">No print jobs in this period</div>'}`;
+
+  const tooltip = chart.querySelector('.tooltip');
+  const hide = () => { tooltip.hidden = true; };
+  chart.querySelectorAll('g').forEach(g => {
+    const p = periods[g.dataset.index];
+    const text = `${p.fullLabel}: ${plural(p.jobs, 'print job')}`;
+    g.setAttribute('aria-label', text);
+    const reveal = () => {
+      tooltip.textContent = text;
+      tooltip.hidden = false;
+      const half = tooltip.offsetWidth / 2;
+      tooltip.style.left = `${Math.max(half, Math.min(width - half, g.dataset.x))}px`;
+      tooltip.style.top = `${g.dataset.y - 6}px`;
+    };
+    g.addEventListener('mouseenter', reveal);
+    g.addEventListener('focus', reveal);
+    g.addEventListener('mouseleave', hide);
+    g.addEventListener('blur', hide);
+  });
+}
+
+function filteredPrinters() {
+  const search = fieldValue('printers-search'), status = fieldValue('printers-status'), driver = fieldValue('printers-driver');
+  return printersCache.filter(p =>
+    matches(search, p.name, p.location, p.printer_uri, p.quick_code)
+    && (!status || p.status === status)
+    && (!driver || (driver === 'none' ? !p.driver_id : String(p.driver_id) === driver)));
+}
+
+function renderPrinters(auto) {
+  show('printers-empty-state', printersCache.length === 0);
+  show('printers-table-card', printersCache.length > 0);
+  setFilterOptions('printers-driver', [['', 'Any driver'], ['none', 'No driver assigned'], ...driversCache.map(d => [d.id, d.name])]);
+  // Filtering redraws the table, which would throw away a half-finished edit.
+  for (const id of ['printers-search', 'printers-status', 'printers-driver']) {
+    document.getElementById(id).disabled = editingPrinterId !== null;
+  }
+  setRows('printers-table', filteredPrinters().map(printerRowHtml).join('') || emptyRow(7, 'No printers match'), auto);
+}
+
+function exportPrinters() {
+  // A leading = + - or @ would make a spreadsheet run the text as a formula.
+  const cell = value => `"${String(value ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
+  const rows = [['Name', 'Location', 'Address', 'Driver', 'Status', 'Quick code'],
+    ...filteredPrinters().map(p => [p.name, p.location, p.printer_uri, p.assigned_driver_name, p.status, p.quick_code])];
+  const link = document.createElement('a');
+  // The mark at the start tells Excel the file is UTF-8.
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = 'printers.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function fileSize(bytes) {
+  if (bytes == null) return '';
+  return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+function renderDrivers(auto) {
+  const vendors = [...new Set(driversCache.map(d => d.vendor).filter(Boolean))].sort();
+  setFilterOptions('drivers-vendor', [['', 'Any vendor'], ...vendors.map(v => [v, v])]);
+  const search = fieldValue('drivers-search'), vendor = fieldValue('drivers-vendor'), installs = fieldValue('drivers-installs');
+  const drivers = driversCache.filter(d =>
+    matches(search, d.name, d.vendor, d.version)
+    && (!vendor || d.vendor === vendor)
+    && (!installs || (installs === 'windows') === !d.problem));
+
+  setRows('drivers-table', drivers.map(d => {
+    const details = [d.extracted_filename ? `Using ${escapeHtml(d.extracted_filename.split('/').pop())} from the archive` : '', fileSize(d.size)];
+    return `
+    <tr>
+      <td><div class="item"><span class="item-icon square">${icon(/\.(zip|7z|rar)$/i.test(d.name) ? 'file-zip' : 'file-text')}</span><div>
+        <strong>${escapeHtml(d.name)}</strong>
+        <div class="note">${details.filter(Boolean).join(' · ')}</div>
+        ${d.problem ? `<div class="note warn">${icon('alert-triangle')} Can't be installed: ${escapeHtml(d.problem)}.</div>` : ''}
+      </div></div></td>
+      <td>${escapeHtml(d.vendor) || '—'}</td>
+      <td>${d.version ? `<span class="tag">${escapeHtml(d.version)}</span>` : '<span class="muted">Unknown</span>'}</td>
+      <td class="muted">${detectionLabel(d.detection_method)}</td>
+      <td>${d.problem ? '<span class="tag">Stored only</span>' : `<span class="tag accent">${icon('brand-windows')} Windows</span>`}</td>
+    </tr>`;
+  }).join('') || emptyRow(5, driversCache.length ? 'No drivers match' : 'No driver packages uploaded yet'), auto);
+}
+
+function renderDevices(auto) {
+  const systems = [...new Set(devicesCache.map(d => d.os).filter(Boolean))].sort();
+  setFilterOptions('devices-os', [['', 'Any system'], ...systems.map(s => [s, s])]);
+  const search = fieldValue('devices-search'), os = fieldValue('devices-os'), status = fieldValue('devices-status');
+  const devices = devicesCache.filter(d =>
+    matches(search, d.name, d.os, ...d.printers.map(p => p.name))
+    && (!os || d.os === os)
+    && (!status || d.status === status));
+
+  setRows('devices-table', devices.map(d => `
+    <tr>
+      <td><div class="item"><span class="item-icon">${icon('device-desktop')}</span><div><strong>${escapeHtml(d.name)}</strong></div></div></td>
+      <td>${escapeHtml(d.os) || '—'}</td>
+      <td><div class="tags">${d.printers.map(p => `<span class="tag accent">${icon('printer')} ${escapeHtml(p.name)}</span>`).join('') || '—'}</div></td>
+      <td>${deviceAccessLabel(d.status)}</td>
+      <td class="muted">${timeAgo(d.paired_at)}</td>
+      <td class="end">${IS_ADMIN && d.status === 'active' ? `<button class="danger" onclick="revokeDevice(${d.id})" title="Revoke access">Revoke</button>` : ''}</td>
+    </tr>`).join('') || emptyRow(6, devicesCache.length ? 'No devices match' : 'No devices paired yet'), auto);
+}
+
+function renderUsers(auto) {
+  const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
+  const providerLabel = p => ({google: 'Google', microsoft: 'Microsoft', local: 'Local account'}[p] || escapeHtml(p));
+
+  for (const [provider, name] of [['google', 'Google'], ['microsoft', 'Microsoft']]) {
+    setRows(`${provider}-users-table`, usersCache.filter(u => u.provider === provider).map(u => `
+      <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td class="muted">${lastLogin(u)}</td></tr>`).join('')
+      || emptyRow(3, `No one has signed in with ${name} yet`), auto);
   }
 
-  // Printers page: empty state vs table
-  document.getElementById('printers-empty-state').style.display = printers.length === 0 ? 'block' : 'none';
-  document.getElementById('printers-table-card').style.display = printers.length === 0 ? 'none' : 'block';
-
-  setRows('printers-table', printers.map(p => printerRowHtml(p)).join(''), auto);
-
-  // Drivers table
-  setRows('drivers-table', drivers.length ? drivers.map(d => `
+  setRows('all-users-table', usersCache.map(u => `
     <tr>
-      <td>
-        ${escapeHtml(d.name)}
-        ${d.extracted_filename ? `<div style="font-size:11px; color:var(--text-muted); margin-top:2px"><i class="ti ti-file-zip"></i> using ${escapeHtml(d.extracted_filename.split('/').pop())} from archive</div>` : ''}
-        ${d.problem ? `<div style="font-size:11px; color:var(--amber); margin-top:2px"><i class="ti ti-alert-triangle"></i> Can't be installed: ${escapeHtml(d.problem)}.</div>` : ''}
-      </td>
-      <td>${escapeHtml(d.vendor) || '—'}</td>
-      <td>${escapeHtml(d.version) || '<span style="color:var(--text-muted)">unknown</span>'}</td>
-      <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
-      <td style="font-size:12px">${!d.problem ? 'Windows' : '<span style="color:var(--text-muted)">Stored only</span>'}</td>
-    </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="5">No driver packages uploaded yet</td></tr>`, auto);
-
-  // Devices table
-  setRows('devices-table', devices.length ? devices.map(d => `
-    <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td><td>${deviceAccessLabel(d.status)}</td><td>${
-      IS_ADMIN && d.status === 'active' ? `<button class="secondary" onclick="revokeDevice(${d.id})" title="Revoke access">Revoke</button>` : ''}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="5">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`, auto);
-
-  // Google / Microsoft / all-users tables
-  const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
-  const providerLabel = p => ({google: 'Google', microsoft: 'Microsoft', local: 'Local account'}[p] || p);
-
-  const googleUsers = users.filter(u => u.provider === 'google');
-  setRows('google-users-table', googleUsers.length ? googleUsers.map(u => `
-    <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="3">No one has signed in via Google yet</td></tr>`, auto);
-
-  const microsoftUsers = users.filter(u => u.provider === 'microsoft');
-  setRows('microsoft-users-table', microsoftUsers.length ? microsoftUsers.map(u => `
-    <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="3">No one has signed in via Microsoft yet</td></tr>`, auto);
-
-  setRows('all-users-table', users.length ? users.map(u => `
-    <tr>
-      <td>${escapeHtml(u.name)}</td>
-      <td>${escapeHtml(u.email)}</td>
+      <td><strong>${escapeHtml(u.name)}</strong><div class="note">${escapeHtml(u.email)}</div></td>
       <td>${providerLabel(u.provider)}</td>
       <td>
-        <select onchange="changeUserRole(${u.id}, this.value)" style="font-size:12px">
+        <select onchange="changeUserRole(${u.id}, this.value)" aria-label="Role">
           <option value="user" ${u.role === 'user' ? 'selected' : ''}>Regular user</option>
           <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
         </select>
       </td>
-      <td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td>
-      <td><button class="secondary" onclick="deleteUserAccount(${u.id})" title="Delete"><i class="ti ti-trash" style="color:#E24B4A"></i></button></td>
-    </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="6">No accounts yet</td></tr>`, auto);
+      <td class="muted">${lastLogin(u)}</td>
+      <td class="end"><button class="danger square" onclick="deleteUserAccount(${u.id})" title="Delete">${icon('trash')}</button></td>
+    </tr>`).join('') || emptyRow(5, 'No accounts yet'), auto);
 }
 
 function deviceAccessLabel(status) {
-  const labels = {active: 'Active', revoked: 'Revoked', needs_pairing: 'Needs to pair again'};
+  const labels = {
+    active: '<span class="badge online"><span class="dot"></span>Active</span>',
+    revoked: '<span class="badge bad">Revoked</span>',
+    needs_pairing: '<span class="badge offline">Needs to pair again</span>',
+  };
   return labels[status] || '—';
 }
 
@@ -505,11 +751,11 @@ async function createLocalUser() {
   const password = document.getElementById('lu-password').value;
   const role = document.getElementById('lu-role').value;
   const errorEl = document.getElementById('lu-error');
-  errorEl.style.display = 'none';
+  errorEl.hidden = true;
 
   if (!email || !password) {
     errorEl.textContent = 'Email and password are required.';
-    errorEl.style.display = 'block';
+    errorEl.hidden = false;
     return;
   }
 
@@ -521,7 +767,7 @@ async function createLocalUser() {
   if (!res.ok) {
     const err = await res.json();
     errorEl.textContent = err.detail || 'Could not create the account.';
-    errorEl.style.display = 'block';
+    errorEl.hidden = false;
     return;
   }
 
@@ -556,16 +802,23 @@ async function deleteUserAccount(id) {
   refreshAll();
 }
 
+function printerKind(uri) {
+  const scheme = (uri || '').split('://')[0].toLowerCase();
+  return { ipp: 'IPP network printer', ipps: 'IPP network printer (encrypted)', socket: 'Raw socket' }[scheme] || '';
+}
+
 function printerRowHtml(p) {
+  const code = `<button class="code-chip mono" onclick="copyCode('${p.quick_code}', this)" title="Click to copy"><span class="copy-label">${p.quick_code}</span>${icon('copy')}</button>`;
+
   if (p.id === editingPrinterId) {
     return `
     <tr>
-      <td><input id="edit-name-${p.id}" value="${escapeAttr(p.name)}" style="width:100%"></td>
-      <td><input id="edit-location-${p.id}" value="${escapeAttr(p.location || '')}" style="width:100%"></td>
-      <td><input id="edit-uri-${p.id}" value="${escapeAttr(p.printer_uri || '')}" style="width:100%; font-family:'Courier New',monospace; font-size:12px"></td>
-      <td colspan="2" style="color:var(--text-muted); font-size:12px">Driver and status can't be changed while editing</td>
-      <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
-      <td><div class="row-actions">
+      <td><input id="edit-name-${p.id}" value="${escapeAttr(p.name)}" aria-label="Name" style="width:100%"></td>
+      <td><input id="edit-location-${p.id}" value="${escapeAttr(p.location || '')}" aria-label="Location" style="width:100%"></td>
+      <td><input id="edit-uri-${p.id}" class="mono" value="${escapeAttr(p.printer_uri || '')}" aria-label="Address" style="width:100%"></td>
+      <td colspan="2" class="muted small">Driver and status can't be changed while editing</td>
+      <td>${code}</td>
+      <td class="end"><div class="row-actions">
         <button onclick="saveEditPrinter(${p.id})">Save</button>
         <button class="secondary" onclick="cancelEditPrinter()">Cancel</button>
       </div></td>
@@ -573,25 +826,30 @@ function printerRowHtml(p) {
   }
 
   const driverCell = IS_ADMIN
-    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select>${driverModelHtml(p)}`
-    : escapeHtml(p.assigned_driver_name) || '<span style="color:var(--text-muted)">None</span>';
+    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" aria-label="Driver">${driverOptionsHtml(p)}</select>${driverModelHtml(p)}`
+    : escapeHtml(p.assigned_driver_name) || '<span class="muted">None</span>';
 
   const actionsCell = IS_ADMIN
-    ? `<button class="secondary" onclick="startEditPrinter(${p.id})" title="Edit"><i class="ti ti-pencil"></i></button>
-       <button class="secondary" onclick="regenerateCode(${p.id})" title="Regenerate code"><i class="ti ti-refresh"></i></button>
-       <button class="secondary" onclick="deletePrinter(${p.id})" title="Delete" style="color:#E24B4A"><i class="ti ti-trash"></i></button>`
+    ? `<button class="secondary square" onclick="startEditPrinter(${p.id})" title="Edit">${icon('pencil')}</button>
+       <button class="secondary square" onclick="regenerateCode(${p.id})" title="Regenerate code">${icon('refresh')}</button>
+       <button class="danger square" onclick="deletePrinter(${p.id})" title="Delete">${icon('trash')}</button>`
     : '';
 
   return `
     <tr>
-      <td>${escapeHtml(p.name)}</td>
-      <td>${escapeHtml(p.location) || '—'}</td>
-      <td class="address">${escapeHtml(p.printer_uri) || '—'}</td>
+      <td><div class="item"><span class="item-icon">${icon('printer')}</span><div><strong>${escapeHtml(p.name)}</strong><div class="note">${printerKind(p.printer_uri)}</div></div></div></td>
+      <td>${p.location ? `<span class="tag">${icon('map-pin')} ${escapeHtml(p.location)}</span>` : '—'}</td>
+      <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
-      <td><span class="badge ${p.status}"><span class="dot"></span>${p.status}</span></td>
-      <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
-      <td><div class="row-actions">${actionsCell}</div></td>
+      <td><span class="badge ${p.status}"><span class="dot"></span>${p.status === 'online' ? 'Online' : 'Offline'}</span></td>
+      <td>${code}</td>
+      <td class="end"><div class="row-actions">${actionsCell}</div></td>
     </tr>`;
+}
+
+function goPairDevice() {
+  showPage('devices');
+  document.getElementById('pair-card').scrollIntoView({ block: 'nearest' });
 }
 
 function goAddPrinter() {
@@ -641,7 +899,8 @@ async function deletePrinter(id) {
   refreshAll();
 }
 
-async function addPrinter() {
+async function addPrinter(e) {
+  e.preventDefault();
   const name = document.getElementById('p-name').value.trim();
   const location = document.getElementById('p-location').value.trim();
   const printer_uri = document.getElementById('p-uri').value.trim();
@@ -656,18 +915,41 @@ async function addPrinter() {
   refreshAll();
 }
 
+function showChosenFile() {
+  const file = document.getElementById('d-file').files[0];
+  setText('d-file-name', file ? file.name : 'Drop a file here, or click to browse');
+  setText('d-file-hint', file ? fileSize(file.size) : "Best: a .zip with the driver's .inf file");
+}
+
 async function uploadDriver(e) {
   e.preventDefault();
-  const file = document.getElementById('d-file').files[0];
-  const vendor = document.getElementById('d-vendor').value;
-  const version = document.getElementById('d-version').value;
+  const button = document.getElementById('d-submit');
   const fd = new FormData();
-  fd.append('file', file);
-  fd.append('vendor', vendor);
-  fd.append('version', version);
-  await fetch('/api/drivers', { method: 'POST', body: fd });
-  e.target.reset();
+  fd.append('file', document.getElementById('d-file').files[0]);
+  fd.append('vendor', fieldValue('d-vendor'));
+  fd.append('version', fieldValue('d-version'));
+  const original = button.innerHTML;
+  button.disabled = true;
+  button.textContent = 'Uploading…';
+  show('d-error', false);
+  try {
+    const res = await fetch('/api/drivers', { method: 'POST', body: fd });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail);
+    e.target.reset();
+    showChosenFile();
+  } catch (error) {
+    // A file the browser can't send and a lost connection look the same here.
+    setText('d-error', typeof error.message === 'string' && !(error instanceof TypeError) && error.message
+      ? error.message : "The upload didn't finish. Check the connection and try again.");
+    show('d-error', true);
+  }
+  button.disabled = false;
+  button.innerHTML = original;
   refreshAll();
+}
+
+function copyServerAddress(button) {
+  copyCode(location.origin, button);
 }
 
 async function copyCode(code, el) {
@@ -704,9 +986,12 @@ async function copyCode(code, el) {
     }
   }
 
-  const original = el.textContent;
-  el.textContent = success ? 'Copied!' : 'Copy failed — select manually';
-  setTimeout(() => { el.textContent = original; }, success ? 1200 : 2500);
+  // A button with a label shows the result there, an icon-only one in its icon.
+  const target = el.querySelector('.copy-label') || el;
+  const original = target.innerHTML;
+  if (target === el) target.innerHTML = icon(success ? 'check' : 'alert-triangle');
+  else target.textContent = success ? 'Copied!' : 'Copy failed — select manually';
+  setTimeout(() => { target.innerHTML = original; }, success ? 1200 : 2500);
 }
 
 async function setPrinterDriver(printerId, driverId, driverModel = '') {
@@ -723,6 +1008,16 @@ async function regenerateCode(printerId) {
   refreshAll();
 }
 
+document.querySelectorAll('.server-address').forEach(el => { el.textContent = location.origin; });
+const dropzone = document.getElementById('dropzone');
+for (const [event, over] of [['dragover', true], ['dragleave', false], ['drop', false]]) {
+  dropzone?.addEventListener(event, () => dropzone.classList.toggle('over', over));
+}
+showThemeButton();
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showThemeButton);
+if (location.hash) showPage(location.hash.slice(1));
+window.addEventListener('resize', () => renderChart());
+window.addEventListener('hashchange', () => renderChart());
 refreshAll();
 setInterval(() => { if (editingPrinterId === null) refreshAll({ auto: true }); }, 4000);
 </script>

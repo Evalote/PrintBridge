@@ -5,8 +5,8 @@ The first test needs no browser and always runs. The others click through the
 real page in Chromium and are skipped unless Playwright is installed:
     pip install playwright && playwright install chromium
 
-The last tests check that the page stays usable: dropdowns stay open and wide
-tables stay inside their card.
+The last tests check that the page stays usable: dropdowns stay open, wide
+tables stay inside their card, and the filters, chart and colors work.
 """
 import io
 import os
@@ -42,9 +42,17 @@ def browser_page():
         except sync_api.Error as e:
             pytest.skip(f"Chromium not available: {e}")
         page = browser.new_page()
-        # Keep the test offline: the icon font is the only outside request.
-        page.route("**/*", lambda r: r.continue_() if "127.0.0.1" in r.request.url else r.abort())
+        outside = []
+
+        def only_this_server(route):
+            if "127.0.0.1" in route.request.url:
+                return route.continue_()
+            outside.append(route.request.url)
+            route.abort()
+
+        page.route("**/*", only_this_server)
         yield page
+        assert not outside, "the console must work on networks without internet access"
         browser.close()
 
 
@@ -106,7 +114,7 @@ def test_revoke_button(client, live_url, browser_page):
     page.on("dialog", lambda d: (prompts.append(d.message), d.accept()))
     page.goto(live_url)
     page.click('[data-page="devices"]')
-    page.click("text=Revoke")
+    page.click("#devices-table button")
     page.wait_for_selector("#devices-table >> text=Revoked")
     assert page.locator("#devices-table button").count() == 0
     assert JS_BREAKOUT in prompts[0] and page.evaluate("window.pwned") is None
@@ -154,8 +162,6 @@ def test_printers_table_stays_inside_its_card(client, live_url, browser_page, wi
     page.goto(live_url)
     page.click('[data-page="printers"]')
     page.wait_for_selector("#printers-table select >> nth=1")
-    # The icon font is blocked here, so give the icons the room they normally take.
-    page.add_style_tag(content=".ti { display: inline-block; width: 14px; height: 14px }")
     size = page.evaluate("""() => {
         const table = document.getElementById('printers-table'), box = table.parentElement;
         const card = box.parentElement.getBoundingClientRect(), edge = box.getBoundingClientRect();
@@ -170,3 +176,69 @@ def test_printers_table_stays_inside_its_card(client, live_url, browser_page, wi
     assert size["offCentre"] < 2
     if width >= 1280 or width == 1024:  # room for everything without scrolling
         assert size["table"] <= size["box"]
+
+
+def test_every_icon_used_is_in_the_icon_file():
+    source = "".join(t.read_text(encoding="utf-8") for t in TEMPLATES.glob("*.html"))
+    available = set(re.findall(r'<symbol id="([\w-]+)"', (TEMPLATES.parent / "static" / "icons.svg").read_text(encoding="utf-8")))
+    used = set(re.findall(r"""icon\(['"]([\w-]+)['"]\)""", source))
+    assert used and used <= available
+
+
+def test_printer_filters_survive_the_automatic_refresh(client, live_url, browser_page):
+    printer_with_several_drivers(client)
+    client.post("/api/printers", json={"name": "Front desk", "location": "Lobby"})
+    page = browser_page
+    page.goto(f"{live_url}/#printers")
+    rows = page.locator("#printers-table tbody tr")
+    page.wait_for_selector("#printers-table select")
+    page.fill("#printers-search", "lobby")
+    page.evaluate("refreshAll({ auto: true })")
+    assert rows.count() == 1 and "Front desk" in rows.inner_text()
+    page.fill("#printers-search", "")
+    page.select_option("#printers-driver", label="gdi.zip")
+    assert rows.count() == 1 and "Upstairs Printer" in rows.inner_text()
+    page.reload()
+    assert page.locator("#page-printers").is_visible()
+
+
+def test_export_does_not_let_names_run_as_formulas(client, live_url, browser_page):
+    client.post("/api/printers", json={"name": '=HYPERLINK("http://x")'})
+    page = browser_page
+    page.goto(f"{live_url}/#printers")
+    page.wait_for_selector("#printers-table select")
+    with page.expect_download() as download:
+        page.click("text=Export")
+    text = Path(download.value.path()).read_text(encoding="utf-8-sig")
+    assert '"\'=HYPERLINK(""http://x"")"' in text
+
+
+def test_dashboard_chart_and_lost_connection(client, live_url, browser_page):
+    printer = client.post("/api/printers", json={"name": "P"}).json()
+    key = client.post("/api/pair", json={"code": printer["quick_code"], "device_name": "PC"}).json()["device_key"]
+    for number in ("1", "2"):
+        client.post("/api/print-jobs", headers={"Authorization": f"Bearer {key}"},
+                    json={"printer_id": printer["id"], "external_job_id": number, "job_name": HTML_BREAKOUT})
+    page = browser_page
+    page.goto(live_url)
+    page.wait_for_selector("#jobs-chart .bar")
+    for period in ("day", "week", "month"):
+        page.click(f"[data-range={period}]")
+        assert page.locator("#jobs-chart .bar").count() == 1
+        assert page.inner_text("#chart-total").startswith("2 print jobs in the last")
+    assert page.locator("#recent-jobs-table tbody tr").count() == 2
+    assert page.evaluate("window.pwned") is None
+
+    page.route("**/api/printers", lambda r: r.abort())
+    page.evaluate("refreshAll({ auto: true })")
+    assert "Can't reach" in page.inner_text("#server-status")
+    assert page.locator("#recent-jobs-table tbody tr").count() == 2  # keeps what it had
+
+
+def test_chosen_colors_are_remembered(client, live_url, browser_page):
+    page = browser_page
+    page.goto(live_url)
+    before = page.evaluate("document.documentElement.dataset.theme")
+    page.click("#theme-button")
+    page.reload()
+    assert {before, page.evaluate("document.documentElement.dataset.theme")} == {"light", "dark"}

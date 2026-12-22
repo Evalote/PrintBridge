@@ -1,3 +1,5 @@
+import time
+
 def _printer(client):
     return client.post("/api/printers", json={"name": "P", "printer_uri": "ipp://x/ipp/print"}).json()
 
@@ -116,3 +118,22 @@ def test_pairing_a_computer_again_does_not_count_its_history_twice(client):
     # A later job that happens to get the same number is a different job.
     assert _report(client, p["id"], new["device_key"], completed_at=2000.0).json()["recorded"] is True
     assert client.get("/api/print-jobs/summary").json()["total"] == 2
+
+
+def test_job_history_counts_recent_jobs_per_quarter_hour(client):
+    printer = client.post("/api/printers", json={"name": "P"}).json()
+    key = client.post("/api/pair", json={"code": printer["quick_code"], "device_name": "PC"}).json()["device_key"]
+    slot = int(time.time()) // 900 * 900 - 1800
+    for number, finished in enumerate((slot, slot + 899, slot + 900, slot - 40 * 86400)):
+        client.post("/api/print-jobs", headers={"Authorization": f"Bearer {key}"},
+                    json={"printer_id": printer["id"], "external_job_id": str(number), "completed_at": finished})
+    assert client.get("/api/print-jobs/history").json() == [
+        {"start": slot, "jobs": 2}, {"start": slot + 900, "jobs": 1}]
+    assert client.get("/api/print-jobs/history?days=0").status_code == 422
+
+
+def test_job_history_needs_a_login(secured):
+    admin, user_client = secured
+    assert user_client().get("/api/print-jobs/history").status_code == 200
+    admin.cookies.clear()
+    assert admin.get("/api/print-jobs/history").status_code == 401

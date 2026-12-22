@@ -14,7 +14,7 @@ Explain commands for newcomers, prefer one-word entry points
 ## Layout
 - `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` OIDC + local users + roles
 - `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/rate_limit.py` failed-attempt limits
-- `app/templates/*.html`, `app/static/style.css` — Jinja admin UI (vanilla JS, 4 s auto-refresh)
+- `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
 - `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`

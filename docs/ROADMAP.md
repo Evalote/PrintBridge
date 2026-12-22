@@ -1,6 +1,6 @@
 # Roadmap (suggested order)
 1. **Run the tests in CI.** There is no test workflow yet, only the Docker image one. Then add `e2e-cups` and a Windows agent job (both unproven).
-2. **Real browser UI test** with Playwright; fix icon CDN → vendor Tabler icons locally (offline LANs!).
+2. **Real printer status**: every printer is marked online when it is added and never checked. Then show when each computer was last seen.
 3. **Windows E2E on CI**: `windows-driver.yml` installs and prints through a vendor driver. Still to add: verify the event-307 job reader.
 4. **OEM driver install**: works on Windows, needs a try with a real vendor package and printer. Mac and Linux are designed, not built. See `docs/VENDOR_DRIVERS.md`.
 5. **Real SSO** test against Google and Entra; enforce a domain allow-list (`org_domain` is stored but not enforced); let a signed-in person link Google or Microsoft to their existing account (a matching email is refused today).
