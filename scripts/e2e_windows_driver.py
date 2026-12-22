@@ -3,7 +3,8 @@ End-to-end test of vendor driver installation on real Windows: a real server,
 the real agent, the real Windows driver store and print spooler. The printer is
 a stand-in, a socket on this computer that records what it is sent.
 
-Run on a disposable machine, as Administrator, after signing the test driver:
+Run as Administrator on a disposable machine only: it trusts a throwaway root
+certificate. Sign the test driver first:
     powershell -File scripts/sign_test_driver.ps1 -Folder <copy of tests/windows_driver>
     python scripts/e2e_windows_driver.py <that copy>
 """
@@ -104,17 +105,15 @@ def main():
         assert "Windows refused the driver package" in out, "a changed package was accepted"
         out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
         assert "Windows refused the driver package" in out, "an unsigned package was accepted"
-        # Signed correctly, but by a publisher this computer hasn't approved.
-        stores = "$c = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object Subject -eq 'CN=PrintBridge throwaway test'; " \
-                 "$s = Get-Item Cert:\\LocalMachine\\TrustedPublisher; $s.Open('ReadWrite'); "
-        print("Approved publishers left:", powershell(stores + "$s.Remove($c); (Get-ChildItem Cert:\\LocalMachine\\TrustedPublisher | Where-Object Subject -eq $c.Subject | Measure-Object).Count"))
         out = add_and_run("Unknown", package(folder))
-        powershell(stores + "$s.Add($c)")
-        assert "Windows refused the driver package" in out, "an unknown publisher was accepted"
+        assert "Windows refused the driver package" in out, "a package from an unknown publisher was accepted"
         assert MODEL not in {driver_of(q) for q in ("Changed", "Unsigned", "Unknown")}
         print("OK: changed, unsigned and unknown-publisher packages are refused without a prompt")
         print("Fallback queue driver:", repr(driver_of("Changed")))
 
+        # Trust the test's certificate, as an administrator would a vendor's.
+        for store in ("Root", "TrustedPublisher"):
+            powershell(f"Import-Certificate '{folder}.cer' -CertStoreLocation Cert:\\LocalMachine\\{store}")
         out = add_and_run("Signed", package(folder))
         assert "using the vendor driver" in out
         assert driver_of("Signed") == MODEL, driver_of("Signed")
@@ -135,8 +134,11 @@ def main():
         # What Windows itself recorded, to explain a failure.
         print(powershell(
             "Get-PrinterDriver | Format-Table Name, MajorVersion; "
+            "Get-ChildItem $env:windir\\INF\\ntprint*.inf | ForEach-Object { $_.Name; Select-String -Path $_ -Pattern '^\\[|UNIDRV|STDNAMES|CoreDriver' | Select-Object -First 90 -ExpandProperty Line }; "
+            "Get-ChildItem -Recurse $env:windir\\System32\\DriverStore\\FileRepository -Include unidrv*,stdnames.gpd,mxdwdrv* | Format-Table FullName -HideTableHeaders; "
+            "try { Add-PrinterDriver -Name 'Generic / Text Only' -ErrorAction Stop; 'generic ok' } catch { $_.FullyQualifiedErrorId }; "
             "Get-WinEvent -LogName Microsoft-Windows-PrintService/Admin -MaxEvents 15 | Format-List Id, Message; "
-            "Get-Content $env:windir\\INF\\setupapi.dev.log -Tail 150"))
+            "Get-Content $env:windir\\INF\\setupapi.dev.log -Tail 60"))
         raise
     finally:
         server.terminate()

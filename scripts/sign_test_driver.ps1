@@ -1,6 +1,5 @@
-# Signs the test driver in the given folder with a throwaway certificate and
-# makes this computer trust it. Only for disposable test machines: it adds a
-# trusted root certificate. Use as Administrator.
+# Signs the test driver in the given folder with a throwaway certificate, saved
+# next to the folder as <folder>.cer. It isn't trusted yet; the test does that.
 param([Parameter(Mandatory)][string]$Folder)
 $ErrorActionPreference = 'Stop'
 
@@ -16,11 +15,7 @@ if ($inf2cat) {
 
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=PrintBridge throwaway test' `
     -CertStoreLocation Cert:\LocalMachine\My
-$file = Join-Path ([IO.Path]::GetTempPath()) 'pbtest.cer'
-Export-Certificate -Cert $cert -FilePath $file | Out-Null
-foreach ($store in 'Root', 'TrustedPublisher') {
-    Import-Certificate -FilePath $file -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
-}
+Export-Certificate -Cert $cert -FilePath "$Folder.cer" | Out-Null
 $signature = Set-AuthenticodeSignature -FilePath $catalog -Certificate $cert -HashAlgorithm SHA256
-if ($signature.Status -ne 'Valid') { throw "Signing failed: $($signature.StatusMessage)" }
+if (-not $signature.SignerCertificate) { throw "Signing failed: $($signature.StatusMessage)" }
 Write-Output "Signed $catalog"
