@@ -45,7 +45,7 @@ WantedBy=multi-user.target
 UNIT
 }
 unit pb-ipp-printer "virtual IPP printer" \
-  "/usr/sbin/ippeveprinter -2 -k -p 8631 -d $OUT/ipp \"PrintBridge Virtual Printer\""
+  "/usr/sbin/ippeveprinter -2 -k -f application/pdf,image/jpeg,image/pwg-raster -p 8631 -d $OUT/ipp \"PrintBridge Virtual Printer\""
 unit pb-raw-printer "virtual raw printer" \
   "/usr/bin/socat -u TCP-LISTEN:9100,reuseaddr,fork EXEC:/usr/local/bin/pb-save-raw-job"
 unit pb-output "printed files in the browser" \
