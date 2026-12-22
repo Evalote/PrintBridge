@@ -348,6 +348,14 @@ def sanitize_queue_name(name: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in name).strip("_") or "printer"
 
 
+def run_lpadmin(queue: str, uri: str, model: str) -> subprocess.CompletedProcess:
+    command = ["lpadmin", "-p", queue, "-E", "-v", uri, "-m", model]
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 1, "", "no answer within 15 seconds")
+
+
 def install_linux_or_mac(name: str, uri: str) -> str | None:
     if not shutil.which("lpadmin"):
         print("  lpadmin not found. Install CUPS first:")
@@ -361,10 +369,7 @@ def install_linux_or_mac(name: str, uri: str) -> str | None:
     # ~2015 and needs no vendor driver at all. It has to contact the printer
     # to ask about its capabilities, so give it a real but bounded timeout.
     print(f"  Trying driverless setup (IPP Everywhere) against {uri} ...")
-    result = subprocess.run(
-        ["lpadmin", "-p", queue, "-E", "-v", uri, "-m", "everywhere"],
-        capture_output=True, text=True, timeout=15,
-    )
+    result = run_lpadmin(queue, uri, "everywhere")
     if result.returncode == 0:
         print(f"  Installed '{queue}' using driverless IPP Everywhere.")
         return queue
@@ -373,10 +378,7 @@ def install_linux_or_mac(name: str, uri: str) -> str | None:
     print(f"  Falling back to a raw queue (works without contacting the printer, but won't do")
     print(f"  vendor-specific things like stapling or tray selection).")
 
-    result = subprocess.run(
-        ["lpadmin", "-p", queue, "-E", "-v", uri, "-m", "raw"],
-        capture_output=True, text=True, timeout=15,
-    )
+    result = run_lpadmin(queue, uri, "raw")
     if result.returncode == 0:
         print(f"  Installed '{queue}' as a raw queue.")
         return queue
@@ -412,10 +414,13 @@ try {{
     try:
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, timeout=180,  # the first use of a driver can be slow
         )
     except FileNotFoundError:
         print("  PowerShell not found — this needs to run on Windows.")
+        return None
+    except subprocess.TimeoutExpired:
+        print("  Failed: Windows took more than 3 minutes to add the printer. Restart the computer and try again.")
         return None
 
     output = result.stdout.strip()
