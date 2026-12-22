@@ -80,7 +80,8 @@ exists. Before you share its address:
 
 There are two roles. An **admin** can change everything. A **user** can view
 printers (including their quick codes), drivers, devices and job counts, but
-can't change anything or see the Users page.
+can't change anything or see the Users page. Role changes and account removals
+take effect immediately, even for someone who is signed in.
 
 ## Configuration
 
@@ -151,11 +152,6 @@ yet.
 
 **Security**
 
-- **Removing or demoting an account doesn't end its current session.** The
-  role is stored in the sign-in cookie, so a deleted or demoted admin keeps
-  admin access until they sign out or the cookie expires, 14 days after they
-  signed in. To end every session at once, change `SESSION_SECRET_KEY` and
-  restart the server.
 - Quick codes never expire and can be reused. Anyone who has one can pair
   until an admin regenerates it.
 - Pairing (`POST /api/pair`) and job reports (`POST /api/print-jobs`) need no

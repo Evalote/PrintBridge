@@ -24,7 +24,7 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 ## Verification status — be honest about this
 | Area | Status |
 |---|---|
-| API CRUD, pairing, jobs, drivers, auth matrix, roles, last-admin guard | ✅ automated (32 tests) |
+| API CRUD, pairing, jobs, drivers, auth matrix, roles, last-admin guard | ✅ automated (`make test`) |
 | OIDC flow | ✅ against local fake provider only. ❌ real Google/Microsoft never tested. Microsoft with the `common` tenant is expected to fail (see `SSO_SETUP.md`) |
 | Linux agent vs real CUPS | ✅ manually earlier; ❌ not yet automated (`scripts/e2e_cups.sh` unrun) |
 | Windows install | ✅ confirmed manually; ❌ not automated |

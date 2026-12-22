@@ -17,6 +17,9 @@ you need an Entra ID tenant of your own.
 - **The first account ever created becomes an admin.** Everyone who signs in
   with SSO after that starts as a read-only **user**. An admin can promote
   them on the Users page.
+- Removing an SSO account in PrintBridge ends its access right away, but the
+  person can sign in again as a new read-only user. To keep them out, also
+  remove them on the provider's side.
 - PrintBridge **does not restrict sign-in by email domain**. Anyone your
   Google or Microsoft app lets through gets a read-only account, which can see
   printers and their quick codes. Restrict access on the provider's side, as
