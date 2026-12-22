@@ -49,9 +49,21 @@ def build(program: str, description: str, script: Path, *options: str):
     if SYSTEM == "windows":
         options += ("--version-file", str(windows_details(program, description)))
     subprocess.run(
-        [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--clean",
-         "--log-level", "WARN", "--name", name, "--distpath", str(DIST),
-         "--workpath", str(BUILD), "--specpath", str(BUILD), *options, str(script)],
+        [sys.executable, "-m", "PyInstaller.utils.cliutils.makespec", "--onefile", "--console",
+         "--name", name, "--specpath", str(BUILD), *options, str(script)],
+        check=True, cwd=ROOT)
+    if SYSTEM == "linux":
+        # PyInstaller would copy this build machine's libgcc_s, which older
+        # distributions can't load. Every distribution has its own.
+        spec = BUILD / f"{name}.spec"
+        before, marker, after = spec.read_text().partition("pyz = PYZ(")
+        if not marker:
+            sys.exit(f"{spec} doesn't look as expected; check it against the new PyInstaller version")
+        spec.write_text(
+            before + "a.binaries = [b for b in a.binaries if not b[0].startswith('libgcc_s.')]\n" + marker + after)
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
+         "--distpath", str(DIST), "--workpath", str(BUILD), str(BUILD / f"{name}.spec")],
         check=True, cwd=ROOT)
 
 
