@@ -65,8 +65,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, runner: ubuntu-24.04 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: x64, runner: ubuntu-24.04, platform: x86_64-manylinux_2_28 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, platform: aarch64-manylinux_2_28 }
     name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -76,12 +76,14 @@ jobs:
         with:
           python-version: "3.12"
       # This Python is made to run on old and new distributions alike. One from
-      # Ubuntu would tie the programs to that Ubuntu version or newer.
+      # Ubuntu would tie the programs to that Ubuntu version or newer. The
+      # platform picks libraries that also run on systems from 2018 (glibc 2.28).
       - name: Get a portable Python
         run: |
           pip install uv==0.14.0
           uv venv --managed-python --python 3.12 "$RUNNER_TEMP/build"
-          uv pip install --python "$RUNNER_TEMP/build" -r requirements.txt -r requirements-build.txt
+          uv pip install --python "$RUNNER_TEMP/build" --python-platform ${{ matrix.platform }} --only-binary :all: \
+            -r requirements.txt -r requirements-build.txt
       - run: $RUNNER_TEMP/build/bin/python scripts/build_downloads.py
       - uses: actions/upload-artifact@v7
         with:
