@@ -9,6 +9,7 @@ opens, see the PrintBridge printers on this computer and add one by quick code.
 This file only draws the windows. The work happens in desktop_client.py.
 """
 
+import gc
 import platform
 import queue
 import sys
@@ -92,6 +93,10 @@ def soon(widget, milliseconds, function):
 
 class App(ctk.CTk):
     def __init__(self):
+        # Python may clean up in whichever thread happens to be running, but
+        # tkinter's objects crash the program unless their own thread frees
+        # them. So the automatic cleanup is off, and _clean_up does it here.
+        gc.disable()
         super().__init__(fg_color=BACKGROUND)
         self.title("PrintBridge")
         self.geometry("440x620")
@@ -101,6 +106,7 @@ class App(ctk.CTk):
         self.view = None
         self._finished: queue.Queue = queue.Queue()
         self._deliver()
+        self._clean_up()
 
         address = client.load_settings().get("server")
         if address:
@@ -141,6 +147,10 @@ class App(ctk.CTk):
             pass
         finally:
             self.after(50, self._deliver)
+
+    def _clean_up(self):
+        gc.collect()
+        self.after(10_000, self._clean_up)
 
     def connected(self, server: client.Server):
         self.server = server

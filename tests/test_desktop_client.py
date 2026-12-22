@@ -4,6 +4,7 @@ skipped without them:
     pip install -r requirements-desktop.txt
 """
 import contextlib
+import gc
 import hashlib
 import sys
 import threading
@@ -351,6 +352,8 @@ def open_app(monkeypatch):
     yield start
     with contextlib.suppress(tkinter.TclError):  # closed by the test
         apps[-1].destroy()
+    gc.collect()  # in this thread; see App.__init__
+    gc.enable()
 
 
 def _until(app, condition, seconds=10):
