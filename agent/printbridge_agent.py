@@ -271,8 +271,11 @@ def install_windows(name: str, uri: str) -> str | None:
 
     # Pull a host/IP out of the URI (ipp://host/... or socket://host:port)
     host = uri.split("://", 1)[-1].split("/")[0].split(":")[0]
-    if not host:
-        print(f"  Could not parse a host from address '{uri}'.")
+    # `host` is interpolated into a PowerShell script that runs elevated, and it
+    # comes from the server — so only allow hostname/IP characters. Without
+    # this, a hostile or compromised server could run commands on the client.
+    if not host or not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+        print(f"  Could not parse a safe host from address '{uri}'.")
         return None
 
     port_name = f"PB_{queue}"

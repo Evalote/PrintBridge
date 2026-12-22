@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS drivers (
     version TEXT,
     filename TEXT,
     detection_method TEXT,
+    extracted_filename TEXT,
     created_at REAL
 );
 
@@ -61,6 +62,21 @@ CREATE TABLE IF NOT EXISTS print_jobs (
     reported_at REAL,
     UNIQUE(printer_id, external_job_id)
 );
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    picture TEXT,
+    provider TEXT NOT NULL,
+    provider_subject TEXT NOT NULL,
+    password_hash TEXT,
+    role TEXT NOT NULL DEFAULT 'user',
+    org_domain TEXT,
+    created_at REAL,
+    last_login_at REAL,
+    UNIQUE(provider, provider_subject)
+);
 """
 
 
@@ -76,9 +92,33 @@ def get_db():
         conn.close()
 
 
+def _add_missing_columns(conn):
+    """Lightweight forward-only migration. CREATE TABLE IF NOT EXISTS never
+    alters an existing table, so a database created by an older version would
+    be missing newer columns and crash. For every column the current SCHEMA
+    declares but the live table lacks, ALTER TABLE ... ADD COLUMN.
+    (Doesn't handle renames/drops or adding UNIQUE/NOT NULL-without-default
+    columns — use a real migration tool like Alembic if you need those.)"""
+    scratch = sqlite3.connect(":memory:")
+    scratch.executescript(SCHEMA)
+    for (table,) in scratch.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for _cid, col, ctype, notnull, default, _pk in scratch.execute(f"PRAGMA table_info({table})"):
+            if col in have:
+                continue
+            ddl = f"ALTER TABLE {table} ADD COLUMN {col} {ctype or ''}"
+            if notnull and default is not None:
+                ddl += f" NOT NULL DEFAULT {default}"
+            elif default is not None:
+                ddl += f" DEFAULT {default}"
+            conn.execute(ddl)
+    scratch.close()
+
+
 def init_db():
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        _add_missing_columns(conn)
 
 
 def generate_code(length: int = 6) -> str:

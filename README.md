@@ -14,6 +14,7 @@ find rough edges before more is built.
 
 - `app/main.py` — FastAPI app: printers, drivers, quick codes, pairing, devices
 - `app/database.py` — SQLite schema + seed data
+- `app/auth.py` — real SSO (Google/Microsoft) login — see `SSO_SETUP.md` to configure it
 - `app/templates/admin.html` — server-side console (manage printers/drivers, generate codes)
 - `app/templates/device.html` — a simple pairing test page (see note below)
 - `app/static/style.css` — shared styling
@@ -120,16 +121,26 @@ yet), but it's real state stored server-side, not cosmetic.
 
 ## Known limitations (by design, for this stage)
 
-- No authentication at all — anyone who can reach the server can do anything.
-- SSO and actual print job submission are not implemented.
-- Driver version detection and printer-driver assignment now work for real (see
+- Real SSO login (Google Workspace / Microsoft 365) is implemented — see
+  `SSO_SETUP.md` to configure it. Until you set it up (or create a local
+  account), the admin console stays open with no login required.
+- Two account roles now exist: **admin** (full access) and **user**
+  (read-only — can view printers, drivers, devices, and job stats, but
+  can't add/edit/delete anything or manage other accounts). The very first
+  account ever created always becomes admin, so you can never end up with
+  zero admins. Local accounts (email/password, no SSO needed) work
+  independently of Google/Microsoft being configured — manage them from the
+  Users tab.
+- Role changes and account removals take effect immediately, even for someone
+  who is already logged in. A newly promoted admin may need to refresh the page
+  to see the admin controls.
+- Driver version detection and printer-driver assignment work for real (see
   below) — but the agent still doesn't *install* the uploaded OEM driver package
   itself (running the vendor's installer, importing a PPD into CUPS). It currently
   installs printers via driverless IPP Everywhere or a raw queue instead. See
   `agent/README.md` for what real OEM installation would involve.
 - Codes are permanent and reusable by design (easy to onboard a team), but that also
-  means anyone who has the code can pair indefinitely until it's regenerated — worth
-  revisiting once SSO/access control is in place.
+  means anyone who has the code can pair indefinitely until it's regenerated.
 - SQLite + local file storage only; not meant for multi-user/production use yet.
 - No tests yet — this is for manual click-through and bug-finding.
 
@@ -140,3 +151,6 @@ Jot down anything that breaks, feels wrong, or is missing here as you go:
 -
 -
 -
+
+## Development
+`make setup && make test` — see `CLAUDE.md` and `docs/` for architecture, testing workflow and roadmap.

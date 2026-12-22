@@ -7,3 +7,6 @@ app/uploads/*
 !app/uploads/.gitkeep
 data/
 .DS_Store
+.venv/
+.devdata/
+.pytest_cache/

@@ -7,3 +7,6 @@ app/uploads/*
 !app/uploads/.gitkeep
 data/
 .git/
+.venv/
+.devdata/
+.pytest_cache/

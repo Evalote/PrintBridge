@@ -27,13 +27,31 @@
         <button class="nav-item" data-page="devices" onclick="showPage('devices')">
           <i class="ti ti-devices"></i> Devices
         </button>
-        <button class="nav-item" data-page="users" onclick="showPage('users')">
-          <i class="ti ti-users"></i> Users &amp; SSO
+        {% if user_role == 'admin' %}
+        <button class="nav-item" data-page="google" onclick="showPage('google')">
+          <i class="ti ti-brand-google"></i> Google Workspace
         </button>
+        <button class="nav-item" data-page="microsoft" onclick="showPage('microsoft')">
+          <i class="ti ti-brand-windows"></i> Microsoft 365
+        </button>
+        <button class="nav-item" data-page="local-users" onclick="showPage('local-users')">
+          <i class="ti ti-users"></i> Users
+        </button>
+        {% endif %}
       </nav>
-      <div class="sidebar-footer">
-        <i class="ti ti-shield-check"></i>
-        Prototype — no auth yet
+      <div class="sidebar-footer" style="flex-direction:column; align-items:flex-start; gap:6px">
+        {% if user %}
+        <div style="display:flex; align-items:center; gap:6px; width:100%">
+          <i class="ti ti-shield-check" style="color:var(--accent)"></i>
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ user.name }}</span>
+        </div>
+        <a href="/auth/logout" style="color:var(--text-muted); font-size:12px; text-decoration:none">Sign out</a>
+        {% else %}
+        <div style="display:flex; align-items:center; gap:6px">
+          <i class="ti ti-shield-check"></i>
+          <span>Open access — SSO not set up</span>
+        </div>
+        {% endif %}
       </div>
     </div>
 
@@ -99,6 +117,7 @@
             <tbody></tbody>
           </table>
         </div>
+        {% if user_role == 'admin' %}
         <div class="card">
           <div class="card-header"><h3>Add a printer</h3></div>
           <div class="row">
@@ -109,6 +128,7 @@
           </div>
           <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). Check the printer's network settings page or ask your network admin if you're not sure.</p>
         </div>
+        {% endif %}
       </section>
 
       <!-- Drivers -->
@@ -120,6 +140,7 @@
             <tbody></tbody>
           </table>
         </div>
+        {% if user_role == 'admin' %}
         <div class="card">
           <div class="card-header"><h3>Upload a driver package</h3></div>
           <form class="row" onsubmit="uploadDriver(event)">
@@ -128,10 +149,12 @@
             <input id="d-version" placeholder="Version (optional — auto-detected if left blank)" style="flex:1">
             <button class="icon-btn" type="submit"><i class="ti ti-upload"></i> Upload</button>
           </form>
-          <p class="hint">Download driver installers from the manufacturer's site, then upload the package here. Leave version blank
+          <p class="hint">Download driver installers from the manufacturer's site, then upload the package here — <strong>.zip downloads are
+          unpacked automatically</strong>, and the real installer file inside is found and used for version detection. Leave version blank
           and PrintBridge will try to detect it automatically — from the file's embedded version info (.exe, .msi), the PPD header
           (.ppd), or a version-shaped number in the filename as a last resort.</p>
         </div>
+        {% endif %}
       </section>
 
       <!-- Devices -->
@@ -145,28 +168,100 @@
         </div>
       </section>
 
-      <!-- Users & SSO -->
-      <section class="page-section" id="page-users">
-        <div class="page-header"><h1>Users &amp; SSO</h1></div>
-        <div class="card" style="max-width:420px">
-          <div class="card-header"><h3>Connect an identity provider</h3></div>
-          <div style="display:flex; flex-direction:column; gap:8px">
-            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
-              <span><i class="ti ti-brand-google"></i> Google Workspace</span>
-              <i class="ti ti-chevron-right"></i>
-            </button>
-            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
-              <span><i class="ti ti-brand-windows"></i> Microsoft 365 / Entra ID</span>
-              <i class="ti ti-chevron-right"></i>
-            </button>
-            <button class="secondary icon-btn" style="justify-content:space-between" disabled>
-              <span><i class="ti ti-lock"></i> Okta</span>
-              <i class="ti ti-chevron-right"></i>
-            </button>
+      <!-- Google Workspace -->
+      {% if user_role == 'admin' %}
+      <section class="page-section" id="page-google">
+        <div class="page-header"><h1>Google Workspace</h1></div>
+        <div class="card" style="max-width:480px">
+          <div class="card-header"><h3>Status</h3></div>
+          <div class="row" style="justify-content:space-between; padding:4px 0">
+            <span class="row" style="gap:8px"><i class="ti ti-brand-google"></i> Google sign-in</span>
+            {% if "google" in providers %}
+            <span class="badge online"><span class="dot"></span>Configured</span>
+            {% else %}
+            <span style="font-size:12px; color:var(--text-muted)">Not configured</span>
+            {% endif %}
           </div>
-          <p class="hint">Not wired up yet — this is a placeholder for the next build pass.</p>
+          {% if "google" in providers %}
+          <p class="hint">Users can sign in with a Google account from the <a href="/login" style="color:var(--accent)">login page</a>.</p>
+          {% else %}
+          <p class="hint">Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Google Cloud OAuth
+          app and the exact environment variables to set (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code>).</p>
+          {% endif %}
+        </div>
+        <div class="card" style="max-width:480px">
+          <div class="card-header"><h3>Signed in via Google</h3></div>
+          <table id="google-users-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
       </section>
+
+      <!-- Microsoft 365 -->
+      <section class="page-section" id="page-microsoft">
+        <div class="page-header"><h1>Microsoft 365</h1></div>
+        <div class="card" style="max-width:480px">
+          <div class="card-header"><h3>Status</h3></div>
+          <div class="row" style="justify-content:space-between; padding:4px 0">
+            <span class="row" style="gap:8px"><i class="ti ti-brand-windows"></i> Microsoft sign-in</span>
+            {% if "microsoft" in providers %}
+            <span class="badge online"><span class="dot"></span>Configured</span>
+            {% else %}
+            <span style="font-size:12px; color:var(--text-muted)">Not configured</span>
+            {% endif %}
+          </div>
+          {% if "microsoft" in providers %}
+          <p class="hint">Users can sign in with a Microsoft account from the <a href="/login" style="color:var(--accent)">login page</a>.</p>
+          {% else %}
+          <p class="hint">Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Azure app
+          registration and the exact environment variables to set (<code>MICROSOFT_CLIENT_ID</code> /
+          <code>MICROSOFT_CLIENT_SECRET</code> / <code>MICROSOFT_TENANT_ID</code>).</p>
+          {% endif %}
+        </div>
+        <div class="card" style="max-width:480px">
+          <div class="card-header"><h3>Signed in via Microsoft</h3></div>
+          <table id="microsoft-users-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Local users -->
+      <section class="page-section" id="page-local-users">
+        <div class="page-header"><h1>Users</h1></div>
+        <div class="card" style="max-width:520px">
+          <div class="card-header"><h3>All accounts</h3></div>
+          <table id="all-users-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Last login</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="hint">Role changes and removals take effect immediately, even if that person
+          is logged in.</p>
+        </div>
+        <div class="card" style="max-width:420px">
+          <div class="card-header"><h3>Create a local account</h3></div>
+          <p class="hint" style="margin-top:0">For anyone who doesn't want to use Google or Microsoft sign-in —
+          works independently of SSO being set up.</p>
+          <div style="display:flex; flex-direction:column; gap:8px">
+            <input id="lu-email" type="email" placeholder="Email">
+            <input id="lu-name" placeholder="Name (optional)">
+            <input id="lu-password" type="password" placeholder="Password (min. 8 characters)">
+            <select id="lu-role">
+              <option value="user">Regular user (view only)</option>
+              <option value="admin">Admin (full access)</option>
+            </select>
+            <button class="icon-btn" onclick="createLocalUser()" style="justify-content:center"><i class="ti ti-user-plus"></i> Create account</button>
+          </div>
+          <p class="hint" id="lu-error" style="color:#E24B4A; display:none"></p>
+          {% if not providers %}
+          <p class="hint">Creating the first account here will turn on login for this console — right now it's
+          running in open access mode.</p>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
 
     </div>
   </div>
@@ -178,6 +273,24 @@ function showPage(page) {
   document.getElementById(`page-${page}`).classList.add('active');
   document.querySelector(`.nav-item[data-page="${page}"]`).classList.add('active');
 }
+
+// If the session expires or was never established, any API call will come
+// back 401 — redirect to the login page uniformly rather than handling
+// this at every individual fetch() call site.
+const _originalFetch = window.fetch;
+window.fetch = async function (...args) {
+  const response = await _originalFetch(...args);
+  if (response.status === 401) {
+    window.location.href = '/login';
+  } else if (response.status === 403 && IS_ADMIN) {
+    // This page was rendered for an admin who has since been demoted —
+    // reload to get the regular-user view.
+    window.location.reload();
+  }
+  return response;
+};
+
+const IS_ADMIN = {{ 'true' if user_role == 'admin' else 'false' }};
 
 let driversCache = [];
 let editingPrinterId = null;
@@ -214,11 +327,12 @@ function detectionLabel(method) {
 }
 
 async function refreshAll() {
-  const [printers, drivers, devices, jobSummary] = await Promise.all([
+  const [printers, drivers, devices, jobSummary, users] = await Promise.all([
     fetch('/api/printers').then(r => r.json()),
     fetch('/api/drivers').then(r => r.json()),
     fetch('/api/devices').then(r => r.json()),
     fetch('/api/print-jobs/summary').then(r => r.json()),
+    IS_ADMIN ? fetch('/api/users').then(r => r.json()) : Promise.resolve([]),
   ]);
   driversCache = drivers;
 
@@ -262,7 +376,11 @@ async function refreshAll() {
   // Drivers table
   document.querySelector('#drivers-table tbody').innerHTML = drivers.length ? drivers.map(d => `
     <tr>
-      <td>${escapeHtml(d.name)}</td>
+      <td>
+        ${escapeHtml(d.name)}
+        ${d.extracted_filename ? `<div style="font-size:11px; color:var(--text-muted); margin-top:2px"><i class="ti ti-file-zip"></i> using ${escapeHtml(d.extracted_filename.split('/').pop())} from archive</div>` : ''}
+        ${d.name && d.name.toLowerCase().endsWith('.zip') && !d.extracted_filename ? `<div style="font-size:11px; color:var(--amber); margin-top:2px"><i class="ti ti-alert-triangle"></i> no installer found inside — check manually</div>` : ''}
+      </td>
       <td>${escapeHtml(d.vendor) || '—'}</td>
       <td>${escapeHtml(d.version) || '<span style="color:var(--text-muted)">unknown</span>'}</td>
       <td style="color:var(--text-muted); font-size:12px">${detectionLabel(d.detection_method)}</td>
@@ -273,6 +391,91 @@ async function refreshAll() {
   document.querySelector('#devices-table tbody').innerHTML = devices.length ? devices.map(d => `
     <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td></tr>`).join('')
     : `<tr class="empty-row"><td colspan="3">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`;
+
+  // Google / Microsoft / all-users tables
+  const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
+  const providerLabel = p => ({google: 'Google', microsoft: 'Microsoft', local: 'Local account'}[p] || p);
+
+  const googleUsers = users.filter(u => u.provider === 'google');
+  document.querySelector('#google-users-table tbody').innerHTML = googleUsers.length ? googleUsers.map(u => `
+    <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
+    : `<tr class="empty-row"><td colspan="3">No one has signed in via Google yet</td></tr>`;
+
+  const microsoftUsers = users.filter(u => u.provider === 'microsoft');
+  document.querySelector('#microsoft-users-table tbody').innerHTML = microsoftUsers.length ? microsoftUsers.map(u => `
+    <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td></tr>`).join('')
+    : `<tr class="empty-row"><td colspan="3">No one has signed in via Microsoft yet</td></tr>`;
+
+  document.querySelector('#all-users-table tbody').innerHTML = users.length ? users.map(u => `
+    <tr>
+      <td>${escapeHtml(u.name)}</td>
+      <td>${escapeHtml(u.email)}</td>
+      <td>${providerLabel(u.provider)}</td>
+      <td>
+        <select onchange="changeUserRole(${u.id}, this.value, '${escapeAttr(u.name)}')" style="font-size:12px">
+          <option value="user" ${u.role === 'user' ? 'selected' : ''}>Regular user</option>
+          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+        </select>
+      </td>
+      <td style="color:var(--text-muted); font-size:12px">${lastLogin(u)}</td>
+      <td><button class="secondary" onclick="deleteUserAccount(${u.id}, '${escapeAttr(u.name)}')" title="Delete"><i class="ti ti-trash" style="color:#E24B4A"></i></button></td>
+    </tr>`).join('')
+    : `<tr class="empty-row"><td colspan="6">No accounts yet</td></tr>`;
+}
+
+async function createLocalUser() {
+  const email = document.getElementById('lu-email').value.trim();
+  const name = document.getElementById('lu-name').value.trim();
+  const password = document.getElementById('lu-password').value;
+  const role = document.getElementById('lu-role').value;
+  const errorEl = document.getElementById('lu-error');
+  errorEl.style.display = 'none';
+
+  if (!email || !password) {
+    errorEl.textContent = 'Email and password are required.';
+    errorEl.style.display = 'block';
+    return;
+  }
+
+  const res = await fetch('/api/users', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({email, name, password, role})
+  });
+
+  if (!res.ok) {
+    const err = await res.json();
+    errorEl.textContent = err.detail || 'Could not create the account.';
+    errorEl.style.display = 'block';
+    return;
+  }
+
+  document.getElementById('lu-email').value = '';
+  document.getElementById('lu-name').value = '';
+  document.getElementById('lu-password').value = '';
+  document.getElementById('lu-role').value = 'user';
+  refreshAll();
+}
+
+async function changeUserRole(id, role, name) {
+  const res = await fetch(`/api/users/${id}/role`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({role})
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    alert(`Couldn't change ${name}'s role: ${err.detail || 'unknown error'}`);
+  }
+  refreshAll();
+}
+
+async function deleteUserAccount(id, name) {
+  if (!confirm(`Remove the account for "${name}"? They'll need to be re-added to sign in again.`)) return;
+  const res = await fetch(`/api/users/${id}`, { method: 'DELETE' });
+  if (!res.ok) {
+    const err = await res.json();
+    alert(`Couldn't remove ${name}: ${err.detail || 'unknown error'}`);
+  }
+  refreshAll();
 }
 
 function printerRowHtml(p) {
@@ -291,19 +494,25 @@ function printerRowHtml(p) {
     </tr>`;
   }
 
+  const driverCell = IS_ADMIN
+    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select>`
+    : escapeHtml(p.assigned_driver_name) || '<span style="color:var(--text-muted)">None</span>';
+
+  const actionsCell = IS_ADMIN
+    ? `<button class="secondary" onclick="startEditPrinter(${p.id})" title="Edit"><i class="ti ti-pencil"></i></button>
+       <button class="secondary" onclick="regenerateCode(${p.id})" title="Regenerate code"><i class="ti ti-refresh"></i></button>
+       <button class="secondary" onclick="deletePrinter(${p.id}, '${escapeAttr(p.name)}')" title="Delete" style="color:#E24B4A"><i class="ti ti-trash"></i></button>`
+    : '';
+
   return `
     <tr>
       <td>${escapeHtml(p.name)}</td>
       <td>${escapeHtml(p.location) || '—'}</td>
       <td style="font-family:'Courier New',monospace; font-size:12px; color:var(--text-muted)">${escapeHtml(p.printer_uri) || '—'}</td>
-      <td><select onchange="setPrinterDriver(${p.id}, this.value)" style="font-size:12px">${driverOptionsHtml(p)}</select></td>
+      <td>${driverCell}</td>
       <td><span class="badge ${p.status}"><span class="dot"></span>${p.status}</span></td>
       <td><span class="code-chip" onclick="copyCode('${p.quick_code}', this)" title="Click to copy">${p.quick_code}</span></td>
-      <td class="row" style="flex-wrap:nowrap">
-        <button class="secondary" onclick="startEditPrinter(${p.id})" title="Edit"><i class="ti ti-pencil"></i></button>
-        <button class="secondary" onclick="regenerateCode(${p.id})" title="Regenerate code"><i class="ti ti-refresh"></i></button>
-        <button class="secondary" onclick="deletePrinter(${p.id}, '${escapeAttr(p.name)}')" title="Delete" style="color:#E24B4A"><i class="ti ti-trash"></i></button>
-      </td>
+      <td class="row" style="flex-wrap:nowrap">${actionsCell}</td>
     </tr>`;
 }
 

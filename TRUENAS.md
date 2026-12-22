@@ -133,6 +133,6 @@ easiest free option).
 - **Correct IP**: use TrueNAS's actual LAN IP (System Settings → General, or
   `ip addr` via SSH), not `127.0.0.1` or a Tailscale/VPN address unless
   your desktop is on that same network.
-- **No auth yet**: remember this server has zero authentication (documented
-  in the main README) — fine for testing on a trusted home network, but
+- **Turn login on**: the console is open until an auth method exists. Create the
+  first account (it becomes the admin) under Users right after deploying, and
   don't expose port 8000 to the open internet.

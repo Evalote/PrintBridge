@@ -1,0 +1,38 @@
+# PrintBridge — project guide for Claude Code
+
+Open-source, DirectPrint.io-style print management. A server hosts printers + permanent
+6-char quick codes; a client **agent** redeems a code and installs the printer on the
+device; admins manage everything in a web console with SSO + local accounts + roles.
+Explain commands for newcomers, prefer one-word entry points
+(`make test`), and send copy-paste-safe files rather than long multi-line blocks.
+
+## Commands
+- `make setup` — venv + deps · `make test` — full suite (~10 s, offline) · `make run` — dev server :8000
+- `make e2e-cups` — real agent → real CUPS (needs cups; **never run yet**, see docs/TESTING.md)
+- Tests must stay green before any commit. Add a regression test with every bug fix.
+
+## Layout
+- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` OIDC + local users + roles
+- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection
+- `app/templates/*.html`, `app/static/style.css` — Jinja admin UI (vanilla JS, 4 s auto-refresh)
+- `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
+- `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
+
+## Invariants — don't break these
+- `/api/pair`, `POST /api/print-jobs`, `/device`, `/login` are intentionally unauthenticated (agent has no human login). Everything else: reads `require_login`, writes `require_admin`.
+- Login is enforced only once an auth method exists (SSO env vars OR ≥1 user row); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin.
+- Never return `password_hash`. Secrets (`*_CLIENT_SECRET`, `SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
+- Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
+- Job dedupe: `UNIQUE(printer_id, external_job_id)` + `INSERT OR IGNORE`.
+- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated.
+- Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
+- DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).
+
+## Gotchas
+- Config is read at import time → tests re-import the app per test (`tests/conftest.py`).
+- `navigator.clipboard` needs HTTPS; copy button has an `execCommand` fallback for plain-HTTP LAN.
+- Image must be lowercase: `ghcr.io/evalote/printbridge:latest`; the GHCR *package* must be set Public separately from the repo.
+- Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
+
+## More
+`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test + VM workflow) · `docs/CONNECTIONS.md` (MCP/tools) · `SSO_SETUP.md` · `TRUENAS.md`
