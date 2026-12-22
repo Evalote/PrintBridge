@@ -27,7 +27,7 @@ Explain commands for newcomers, prefer one-word entry points
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, external_job_id)` + `INSERT OR IGNORE`.
-- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `pnputil`, which checks signatures (`docs/VENDOR_DRIVERS.md`).
+- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).
 

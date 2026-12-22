@@ -393,8 +393,15 @@ class DriverError(Exception):
 
 MAX_PACKAGE_BYTES = 2 * 1024 ** 3
 MAX_UNPACKED_BYTES = 4 * 1024 ** 3
-# 0 = added, 259 = already there or nothing newer, 3010 = added, restart needed.
-PNPUTIL_OK = (0, 259, 3010)
+
+# Windows' own error numbers for driver packages, from its setupapi.h.
+DRIVER_STORE_ERRORS = {
+    0xE000022F: "it isn't signed",
+    0xE0000235: "64-bit Windows needs the 64-bit version of Python for this",
+    0xE0000242: "its signature can't be traced to a publisher this computer trusts",
+    0xE0000243: "this computer isn't set up to trust its publisher",
+    0xE000024B: "a file in it was changed after it was signed",
+}
 
 # Every value reaches PowerShell as an environment variable and never as script
 # text: driver names contain spaces, brackets and quotes, and this runs elevated.
@@ -434,6 +441,30 @@ def windows_tool(name: str) -> str:
     root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     native = root / "Sysnative" / name
     return str(native if native.exists() else root / "System32" / name)
+
+
+def add_to_driver_store(inf: Path):
+    """Adds a driver package to Windows without ever showing a prompt.
+
+    pnputil isn't used because for an unsigned or altered package it can wait
+    on a warning that someone could click through. In non-interactive mode
+    Windows fails instead, so only packages it trusts are added."""
+    import ctypes
+    from ctypes import wintypes
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    setupapi.SetupSetNonInteractiveMode.argtypes = [wintypes.BOOL]
+    setupapi.SetupCopyOEMInfW.argtypes = [
+        wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    setupapi.SetupCopyOEMInfW.restype = wintypes.BOOL
+
+    setupapi.SetupSetNonInteractiveMode(True)
+    source_is_a_folder = 1  # SPOST_PATH
+    if not setupapi.SetupCopyOEMInfW(str(inf), str(inf.parent), source_is_a_folder, 0, None, 0, None, None):
+        code = ctypes.get_last_error() & 0xFFFFFFFF
+        reason = DRIVER_STORE_ERRORS.get(code) or ctypes.FormatError(code).strip()
+        raise DriverError(f"Windows refused the driver package: {reason} (error 0x{code:08X})")
 
 
 def raw_port(uri: str) -> tuple[str, int]:
@@ -506,7 +537,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
 
     Only the driver files are added, through Windows' own driver store. No setup
     program from the package is run. Windows checks the driver's signature when
-    it is added, and refuses a package that is unsigned or was changed."""
+    it is added, and refuses a package that is unsigned, altered or not trusted."""
     if package.get("problem"):
         raise DriverError(package["problem"])
     host, tcp_port = raw_port(uri)
@@ -528,10 +559,7 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
             raise DriverError("the driver's .inf file is missing from the package")
 
         print(f"  Adding '{package['model']}' to Windows ...")
-        result = run_windows([windows_tool("pnputil.exe"), "/add-driver", str(inf_path)], timeout=300)
-        if result.returncode not in PNPUTIL_OK:
-            detail = " ".join((result.stdout + result.stderr).split())
-            raise DriverError(f"Windows refused the driver package: {detail or result.returncode}")
+        add_to_driver_store(inf_path)
 
     result = run_windows(
         [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",

@@ -7,7 +7,7 @@ Lines marked **GUESS** have not been checked against real equipment.
 ## Why Windows first
 - On Windows, an older printer without a matching driver doesn't work at all. On Mac and Linux
   most network printers work without a vendor driver, and the agent already tries that first.
-- Windows has one standard, silent way to add a driver (an `.inf` file and `pnputil`). Vendor
+- Windows has one standard, silent way to add a driver (an `.inf` file added to its driver store). Vendor
   Mac packages each behave differently.
 - It has a future. Microsoft is winding down vendor drivers on Windows Update, but
   [says separate vendor packages stay installable][ms-plan]. CUPS, the print system on Mac and
@@ -25,7 +25,7 @@ Lines marked **GUESS** have not been checked against real equipment.
 | | Windows (built) | Linux (planned) | Mac (planned) |
 |---|---|---|---|
 | Package | `.zip` with `.inf` files | `.ppd`; later `.deb`/`.rpm` | `.pkg`, or a `.ppd` |
-| Install | `pnputil /add-driver`, `Add-PrinterDriver`, `Add-Printer` | `lpadmin -P file.ppd` | `installer -pkg … -target /`, then `lpadmin -P` |
+| Install | `SetupCopyOEMInf`, `Add-PrinterDriver`, `Add-Printer` | `lpadmin -P file.ppd` | `installer -pkg … -target /`, then `lpadmin -P` |
 | Integrity | SHA-256, then Windows checks the signature | SHA-256 only: a PPD has no signature | SHA-256, then `pkgutil --check-signature` |
 | Privileges | Administrator | root or the `lpadmin` group; root for packages | an administrator (`sudo`) |
 | If it can't be used | Microsoft IPP Class Driver | driverless, then a raw queue | driverless, then a raw queue |
@@ -41,7 +41,9 @@ On Windows an assigned driver is tried first, because an admin chose it on purpo
 3. It downloads from `GET /api/agent/drivers/{id}` using the computer's own key. The server only
    sends drivers assigned to a printer that computer is paired with.
 4. It checks size and SHA-256, and unpacks to a temporary folder, refusing unsafe paths.
-5. `pnputil` adds the driver. **Windows refuses unsigned or altered packages here.**
+5. It adds the driver with Windows' `SetupCopyOEMInf`, with prompts turned off. **Windows refuses
+   unsigned or altered packages here**, and ones from a publisher the computer doesn't trust.
+   `pnputil` was tried first, but on an altered package it hung instead of refusing.
 6. It creates the printer, or updates it if it exists. Driver names are passed to PowerShell
    as data, never as script.
 
@@ -60,16 +62,16 @@ Any failure prints the reason and moves on to the standard Windows driver.
 ## Tested, and still to test
 Automatic, on each change: the whole path on a disposable GitHub Windows machine
 (`.github/workflows/windows-driver.yml`) with a small test driver and a stand-in printer. It
-checks that a signed package installs and prints, and that altered or unsigned ones are refused.
+checks that a signed package installs and prints, and that altered, unsigned or untrusted ones are refused.
 
 **Needs a real Windows PC and printer:**
 - [ ] A real vendor package (HP, Brother, Canon…) installs, and paper comes out right.
 - [ ] Vendor features work: trays, stapling, two-sided.
 - [ ] **GUESS:** for `ipp://` printers the agent sends vendor output to port 9100 on the same
       address. Common, but it can be switched off on the printer.
-- [ ] **GUESS:** Windows may ask "Would you like to install this device software?" when it doesn't
-      know the publisher. Someone at the screen can accept. Unattended, the install would fail or
-      time out, and the agent falls back.
+- [ ] **GUESS:** most vendor packages are signed through Microsoft and install without extra steps.
+      One signed only by the vendor is refused until an admin adds that vendor's certificate to
+      Trusted Publishers on the computer.
 - [ ] **GUESS:** with Windows protected print mode on, vendor drivers are blocked and the agent
       falls back to the standard driver.
 - [ ] ARM64 Windows. Only x64 is tested.

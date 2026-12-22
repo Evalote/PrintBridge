@@ -104,8 +104,14 @@ def main():
         assert "Windows refused the driver package" in out, "a changed package was accepted"
         out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
         assert "Windows refused the driver package" in out, "an unsigned package was accepted"
-        assert driver_of("Changed") != MODEL and driver_of("Unsigned") != MODEL
-        print("OK: changed and unsigned packages are refused")
+        # Signed correctly, but by a publisher this computer hasn't approved.
+        move = "Get-ChildItem Cert:\\LocalMachine\\{} | Where-Object Subject -eq 'CN=PrintBridge throwaway test' | Move-Item -Destination Cert:\\LocalMachine\\{}"
+        powershell(move.format("TrustedPublisher", "AddressBook"))
+        out = add_and_run("Unknown", package(folder))
+        powershell(move.format("AddressBook", "TrustedPublisher"))
+        assert "Windows refused the driver package" in out, "an unknown publisher was accepted"
+        assert MODEL not in {driver_of(q) for q in ("Changed", "Unsigned", "Unknown")}
+        print("OK: changed, unsigned and unknown-publisher packages are refused without a prompt")
         print("Fallback queue driver:", repr(driver_of("Changed")))
 
         out = add_and_run("Signed", package(folder))

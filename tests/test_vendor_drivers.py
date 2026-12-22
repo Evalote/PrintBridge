@@ -172,16 +172,19 @@ def test_older_uploads_are_described_on_startup(make_client, tmp_path):
 
 class FakeWindows:
     def __init__(self):
-        self.commands, self.pnputil_code, self.vendor_code = [], 0, 0
+        self.commands, self.added, self.refuse, self.vendor_code = [], [], False, 0
 
     def run(self, command, **kwargs):
         self.commands.append((command, kwargs))
-        if "pnputil" in command[0]:
-            assert Path(command[2]).is_file()
-            return subprocess.CompletedProcess(command, self.pnputil_code, "bad signature", "")
         if "env" in kwargs:
             return subprocess.CompletedProcess(command, self.vendor_code, "", "no such driver")
         return subprocess.CompletedProcess(command, 0, "OK", "")  # the standard driver
+
+    def add_to_driver_store(self, inf):
+        assert inf.is_file()
+        if self.refuse:
+            raise agent.DriverError("Windows refused the driver package")
+        self.added.append(inf.name)
 
     @property
     def used_standard_driver(self):
@@ -194,6 +197,7 @@ def windows(monkeypatch):
     monkeypatch.setattr(agent.platform, "system", lambda: "Windows")
     monkeypatch.setattr(agent.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(agent, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(agent, "add_to_driver_store", fake.add_to_driver_store)
     monkeypatch.setattr(agent.subprocess, "run", fake.run)
     return fake
 
@@ -218,8 +222,8 @@ GOOD = make_zip({"x64/acme.inf": INF})
 def test_vendor_driver_is_installed(windows, serve):
     serve(GOOD)
     assert agent.install_printer(job(GOOD), "http://s", "KEY") == "Front_Desk"
-    (pnputil, _), (powershell, options) = windows.commands
-    assert pnputil[1] == "/add-driver"
+    assert windows.added == ["acme.inf"]
+    [(_, options)] = windows.commands
     assert options["env"]["PB_DRIVER"] == PS and options["env"]["PB_TCP"] == "9101"
     assert options["env"]["PB_HOST"] == "10.0.0.5"
 
@@ -244,7 +248,7 @@ def test_unusable_package_falls_back_before_touching_windows(windows, serve, cap
     serve(served)
     assert agent.install_printer(job(GOOD, **changes), "http://s", "KEY") == "Front_Desk"
     assert reason in capsys.readouterr().out
-    assert len(windows.commands) == 1 and windows.used_standard_driver
+    assert windows.added == [] and len(windows.commands) == 1 and windows.used_standard_driver
 
 
 @pytest.mark.parametrize("name", ["../evil.inf", "/evil.inf", "..\\evil.inf"])
@@ -256,7 +260,7 @@ def test_agent_rejects_unsafe_archive(windows, serve, capsys, tmp_path, name):
     assert not (tmp_path / "evil.inf").exists()
 
 
-@pytest.mark.parametrize("setting", ["pnputil_code", "vendor_code"])
+@pytest.mark.parametrize("setting", ["refuse", "vendor_code"])
 def test_windows_refusal_falls_back(windows, serve, capsys, setting):
     serve(GOOD)
     setattr(windows, setting, 5)
