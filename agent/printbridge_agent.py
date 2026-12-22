@@ -419,7 +419,7 @@ try {
     }
     exit 0
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    [Console]::Error.WriteLine("$($_.Exception.Message) [$($_.FullyQualifiedErrorId)]")
     exit 1
 }
 """

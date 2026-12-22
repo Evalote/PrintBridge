@@ -105,10 +105,11 @@ def main():
         out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
         assert "Windows refused the driver package" in out, "an unsigned package was accepted"
         # Signed correctly, but by a publisher this computer hasn't approved.
-        move = "Get-ChildItem Cert:\\LocalMachine\\{} | Where-Object Subject -eq 'CN=PrintBridge throwaway test' | Move-Item -Destination Cert:\\LocalMachine\\{}"
-        powershell(move.format("TrustedPublisher", "AddressBook"))
+        stores = "$c = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object Subject -eq 'CN=PrintBridge throwaway test'; " \
+                 "$s = Get-Item Cert:\\LocalMachine\\TrustedPublisher; $s.Open('ReadWrite'); "
+        print("Approved publishers left:", powershell(stores + "$s.Remove($c); (Get-ChildItem Cert:\\LocalMachine\\TrustedPublisher | Where-Object Subject -eq $c.Subject | Measure-Object).Count"))
         out = add_and_run("Unknown", package(folder))
-        powershell(move.format("AddressBook", "TrustedPublisher"))
+        powershell(stores + "$s.Add($c)")
         assert "Windows refused the driver package" in out, "an unknown publisher was accepted"
         assert MODEL not in {driver_of(q) for q in ("Changed", "Unsigned", "Unknown")}
         print("OK: changed, unsigned and unknown-publisher packages are refused without a prompt")
@@ -130,6 +131,13 @@ def main():
             time.sleep(0.5)
         assert b"".join(received).startswith(b"\x1bE"), received[:1]
         print(f"OK: the test printer received {sum(map(len, received))} bytes made by the vendor driver")
+    except AssertionError:
+        # What Windows itself recorded, to explain a failure.
+        print(powershell(
+            "Get-PrinterDriver | Format-Table Name, MajorVersion; "
+            "Get-WinEvent -LogName Microsoft-Windows-PrintService/Admin -MaxEvents 15 | Format-List Id, Message; "
+            "Get-Content $env:windir\\INF\\setupapi.dev.log -Tail 150"))
+        raise
     finally:
         server.terminate()
 
