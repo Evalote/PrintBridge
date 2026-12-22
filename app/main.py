@@ -1,3 +1,4 @@
+import hashlib
 import os
 import secrets
 import time
@@ -98,6 +99,37 @@ def require_admin(request: Request) -> dict:
     return user
 
 
+def hash_device_key(key: str) -> str:
+    # Keys are long and random, so a plain SHA-256 is enough; the slow
+    # hashing used for passwords only matters for guessable secrets.
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def current_device(request: Request) -> dict | None:
+    """The paired computer whose key came with this request, if any."""
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not key.strip():
+        return None
+    with db.get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM devices WHERE key_hash = ? AND revoked_at IS NULL",
+            (hash_device_key(key.strip()),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def require_device(request: Request) -> dict:
+    """FastAPI dependency for routes that only a paired agent may call."""
+    device = current_device(request)
+    if not device:
+        raise HTTPException(
+            status_code=401,
+            detail="This computer's key is missing or no longer valid. Pair it again with a quick code.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return device
+
+
 # ---------- Pydantic models ----------
 
 class PrinterCreate(BaseModel):
@@ -125,7 +157,6 @@ class PrinterUpdate(BaseModel):
 
 class PrintJobReport(BaseModel):
     printer_id: int
-    device_id: int | None = None
     external_job_id: str
     job_name: str = ""
     pages: int | None = None
@@ -327,6 +358,7 @@ async def upload_driver(
 def pair_device(payload: PairRequest, request: Request):
     address = client_address(request)
     refuse_if_limited(pair_limiter.start(address))
+    device = current_device(request)
     with db.get_db() as conn:
         printer = conn.execute(
             "SELECT * FROM printers WHERE quick_code = ?", (payload.code.strip().upper(),)
@@ -335,18 +367,30 @@ def pair_device(payload: PairRequest, request: Request):
             raise HTTPException(status_code=404, detail="Invalid code")
         pair_limiter.succeeded(address)
 
-        cur = conn.execute(
-            "INSERT INTO devices (name, os, paired_at) VALUES (?, ?, ?)",
-            (payload.device_name, payload.os, time.time()),
-        )
-        device_id = cur.lastrowid
+        # A computer that already has a valid key keeps its entry and just gets
+        # another printer. Anything else is a new computer with a new key,
+        # which is returned this once and stored only as a hash.
+        device_key = None
+        if device:
+            device_id = device["id"]
+            conn.execute(
+                "UPDATE devices SET name = ?, os = ? WHERE id = ?",
+                (payload.device_name, payload.os, device_id),
+            )
+        else:
+            device_key = secrets.token_urlsafe(32)
+            cur = conn.execute(
+                "INSERT INTO devices (name, os, paired_at, key_hash) VALUES (?, ?, ?, ?)",
+                (payload.device_name, payload.os, time.time(), hash_device_key(device_key)),
+            )
+            device_id = cur.lastrowid
 
         conn.execute(
             "INSERT OR IGNORE INTO device_printers (device_id, printer_id) VALUES (?, ?)",
             (device_id, printer["id"]),
         )
 
-        return {"device_id": device_id, "printers": [dict(printer)]}
+        return {"device_id": device_id, "device_key": device_key, "printers": [dict(printer)]}
 
 
 # ---------- API: print jobs ----------
@@ -356,16 +400,14 @@ def pair_device(payload: PairRequest, request: Request):
 # local print queue's history, after the fact.
 
 @app.post("/api/print-jobs")
-def report_print_job(payload: PrintJobReport):
+def report_print_job(payload: PrintJobReport, device: dict = Depends(require_device)):
     with db.get_db() as conn:
-        printer = conn.execute("SELECT id FROM printers WHERE id = ?", (payload.printer_id,)).fetchone()
-        if not printer:
-            raise HTTPException(status_code=404, detail="Printer not found")
-
-        if payload.device_id is not None:
-            device = conn.execute("SELECT id FROM devices WHERE id = ?", (payload.device_id,)).fetchone()
-            if not device:
-                raise HTTPException(status_code=404, detail="Device not found")
+        paired = conn.execute(
+            "SELECT 1 FROM device_printers WHERE device_id = ? AND printer_id = ?",
+            (device["id"], payload.printer_id),
+        ).fetchone()
+        if not paired:
+            raise HTTPException(status_code=403, detail="This computer isn't paired with that printer")
 
         completed_at = payload.completed_at if payload.completed_at is not None else time.time()
 
@@ -376,7 +418,7 @@ def report_print_job(payload: PrintJobReport):
             """INSERT OR IGNORE INTO print_jobs
                (printer_id, device_id, external_job_id, job_name, pages, completed_at, reported_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (payload.printer_id, payload.device_id, payload.external_job_id,
+            (payload.printer_id, device["id"], payload.external_job_id,
              payload.job_name, payload.pages, completed_at, time.time()),
         )
         return {"recorded": cur.rowcount > 0, "already_existed": cur.rowcount == 0}
@@ -425,8 +467,29 @@ def list_devices(_user: dict = Depends(require_login)):
                    WHERE dp.device_id = ?""",
                 (r["id"],),
             ).fetchall()
-            result.append({**dict(r), "printers": [dict(p) for p in printers]})
+            device = dict(r)
+            has_key = device.pop("key_hash") is not None
+            if device["revoked_at"] is not None:
+                device["status"] = "revoked"
+            else:
+                # No key: paired before keys existed, so it has to pair again.
+                device["status"] = "active" if has_key else "needs_pairing"
+            result.append({**device, "printers": [dict(p) for p in printers]})
         return result
+
+
+@app.post("/api/devices/{device_id}/revoke")
+def revoke_device(device_id: int, _user: dict = Depends(require_admin)):
+    """Stop accepting this computer's key. Printers already installed on it
+    keep working, because jobs go straight from the computer to the printer."""
+    with db.get_db() as conn:
+        if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Device not found")
+        conn.execute(
+            "UPDATE devices SET key_hash = NULL, revoked_at = COALESCE(revoked_at, ?) WHERE id = ?",
+            (time.time(), device_id),
+        )
+        return {"revoked": True, "id": device_id}
 
 
 # ---------- Pages ----------

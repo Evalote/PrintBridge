@@ -162,7 +162,7 @@
         <div class="page-header"><h1>Paired devices</h1></div>
         <div class="card">
           <table id="devices-table">
-            <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th></tr></thead>
+            <thead><tr><th>Device</th><th>OS</th><th>Assigned printers</th><th>Access</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -295,6 +295,7 @@ const IS_ADMIN = {{ 'true' if user_role == 'admin' else 'false' }};
 let driversCache = [];
 let printersCache = [];
 let usersCache = [];
+let devicesCache = [];
 let editingPrinterId = null;
 
 function escapeHtml(str) {
@@ -346,6 +347,7 @@ async function refreshAll() {
   driversCache = drivers;
   printersCache = printers;
   usersCache = users;
+  devicesCache = devices;
 
   // Dashboard stats
   const onlineCount = printers.filter(p => p.status === 'online').length;
@@ -400,8 +402,9 @@ async function refreshAll() {
 
   // Devices table
   document.querySelector('#devices-table tbody').innerHTML = devices.length ? devices.map(d => `
-    <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td></tr>`).join('')
-    : `<tr class="empty-row"><td colspan="3">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`;
+    <tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.os)}</td><td>${d.printers.map(p => escapeHtml(p.name)).join(', ') || '—'}</td><td>${deviceAccessLabel(d.status)}</td><td>${
+      IS_ADMIN && d.status === 'active' ? `<button class="secondary" onclick="revokeDevice(${d.id})" title="Revoke access">Revoke</button>` : ''}</td></tr>`).join('')
+    : `<tr class="empty-row"><td colspan="5">No devices paired yet — copy a printer's code from the Printers page and redeem it at /device</td></tr>`;
 
   // Google / Microsoft / all-users tables
   const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
@@ -432,6 +435,22 @@ async function refreshAll() {
       <td><button class="secondary" onclick="deleteUserAccount(${u.id})" title="Delete"><i class="ti ti-trash" style="color:#E24B4A"></i></button></td>
     </tr>`).join('')
     : `<tr class="empty-row"><td colspan="6">No accounts yet</td></tr>`;
+}
+
+function deviceAccessLabel(status) {
+  const labels = {active: 'Active', revoked: 'Revoked', needs_pairing: 'Needs to pair again'};
+  return labels[status] || '—';
+}
+
+async function revokeDevice(id) {
+  const name = nameById(devicesCache, id);
+  if (!confirm(`Revoke access for "${name}"? It can't report print jobs until it pairs again. Printers already installed on it keep working. To stop it from pairing again, also regenerate the quick codes it knows.`)) return;
+  const res = await fetch(`/api/devices/${id}/revoke`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json();
+    alert(`Couldn't revoke ${name}: ${err.detail || 'unknown error'}`);
+  }
+  refreshAll();
 }
 
 async function createLocalUser() {

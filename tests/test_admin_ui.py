@@ -7,9 +7,6 @@ real page in Chromium and are skipped unless Playwright is installed:
 """
 import os
 import re
-import socket
-import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -44,24 +41,6 @@ def browser_page():
         page.route("**/*", lambda r: r.continue_() if "127.0.0.1" in r.request.url else r.abort())
         yield page
         browser.close()
-
-
-@pytest.fixture
-def live_url(client):
-    """The `client` app, also served on a real port for the browser."""
-    import uvicorn
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(client.main.app, log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.time() + 10
-    while not server.started and time.time() < deadline:
-        time.sleep(0.05)
-    assert server.started
-    yield f"http://127.0.0.1:{sock.getsockname()[1]}"
-    server.should_exit = True
-    thread.join(timeout=10)
 
 
 @pytest.mark.parametrize("name", [JS_BREAKOUT, HTML_BREAKOUT])
@@ -112,3 +91,17 @@ def test_crafted_printer_and_driver_names_do_not_run(client, live_url, browser_p
     page.wait_for_selector("#msg .success")
     page.wait_for_timeout(200)  # an <img onerror> fires a moment later
     assert page.evaluate("window.pwned") is None
+
+
+def test_revoke_button(client, live_url, browser_page):
+    code = client.post("/api/printers", json={"name": "P"}).json()["quick_code"]
+    client.post("/api/pair", json={"code": code, "device_name": JS_BREAKOUT})
+    page = browser_page
+    prompts = []
+    page.on("dialog", lambda d: (prompts.append(d.message), d.accept()))
+    page.goto(live_url)
+    page.click('[data-page="devices"]')
+    page.click("text=Revoke")
+    page.wait_for_selector("#devices-table >> text=Revoked")
+    assert page.locator("#devices-table button").count() == 0
+    assert JS_BREAKOUT in prompts[0] and page.evaluate("window.pwned") is None

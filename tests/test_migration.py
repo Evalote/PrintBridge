@@ -13,6 +13,7 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
             version TEXT, filename TEXT, created_at REAL);
         CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, name TEXT,
             picture TEXT, provider TEXT NOT NULL, provider_subject TEXT NOT NULL, created_at REAL, last_login_at REAL);
+        CREATE TABLE devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, os TEXT, paired_at REAL);
         INSERT INTO printers (name, quick_code) VALUES ('Legacy', 'ABC234');
         INSERT INTO users (email, provider, provider_subject) VALUES ('a@x.com', 'google', 's');
     """)
@@ -29,5 +30,6 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     with db.get_db() as conn:
         assert {r[1] for r in conn.execute("PRAGMA table_info(users)")} >= {"role", "password_hash", "org_domain"}
         assert {r[1] for r in conn.execute("PRAGMA table_info(printers)")} >= {"printer_uri", "driver_id"}
+        assert {r[1] for r in conn.execute("PRAGMA table_info(devices)")} >= {"key_hash", "revoked_at"}
         assert conn.execute("SELECT name FROM printers").fetchone()["name"] == "Legacy"
         assert conn.execute("SELECT role FROM users").fetchone()["role"] == "user"
