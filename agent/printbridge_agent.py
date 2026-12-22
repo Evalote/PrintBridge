@@ -394,8 +394,9 @@ class DriverError(Exception):
 MAX_PACKAGE_BYTES = 2 * 1024 ** 3
 MAX_UNPACKED_BYTES = 4 * 1024 ** 3
 
-# Windows' own error numbers for driver packages, from its setupapi.h.
+# Windows' own error numbers for refusing a driver package.
 DRIVER_STORE_ERRORS = {
+    0x800B0109: "this computer doesn't trust its publisher",
     0xE000022F: "it isn't signed",
     0xE0000235: "64-bit Windows needs the 64-bit version of Python for this",
     0xE0000242: "its signature can't be traced to a publisher this computer trusts",
@@ -462,8 +463,9 @@ def add_to_driver_store(inf: Path):
     setupapi.SetupSetNonInteractiveMode(True)
     source_is_a_folder = 1  # SPOST_PATH
     if not setupapi.SetupCopyOEMInfW(str(inf), str(inf.parent), source_is_a_folder, 0, None, 0, None, None):
-        code = ctypes.get_last_error() & 0xFFFFFFFF
-        reason = DRIVER_STORE_ERRORS.get(code) or ctypes.FormatError(code).strip()
+        error = ctypes.get_last_error()  # signed, which is what FormatError needs
+        code = error & 0xFFFFFFFF
+        reason = DRIVER_STORE_ERRORS.get(code) or ctypes.FormatError(error).strip()
         raise DriverError(f"Windows refused the driver package: {reason} (error 0x{code:08X})")
 
 

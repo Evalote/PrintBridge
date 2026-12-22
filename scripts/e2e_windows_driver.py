@@ -100,20 +100,21 @@ def main():
             except OSError:
                 time.sleep(0.5)
 
-        gpd = (folder / "pbtest.gpd").read_bytes()
-        out = add_and_run("Changed", package(folder, {"pbtest.gpd": gpd + b"\r\n*% changed\r\n"}))
-        assert "Windows refused the driver package" in out, "a changed package was accepted"
-        out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
-        assert "Windows refused the driver package" in out, "an unsigned package was accepted"
         out = add_and_run("Unknown", package(folder))
-        assert "Windows refused the driver package" in out, "a package from an unknown publisher was accepted"
-        assert MODEL not in {driver_of(q) for q in ("Changed", "Unsigned", "Unknown")}
-        print("OK: changed, unsigned and unknown-publisher packages are refused without a prompt")
-        print("Fallback queue driver:", repr(driver_of("Changed")))
-
+        assert "doesn't trust its publisher" in out, "a package from an unknown publisher was accepted"
         # Trust the test's certificate, as an administrator would a vendor's.
         for store in ("Root", "TrustedPublisher"):
             powershell(f"Import-Certificate '{folder}.cer' -CertStoreLocation Cert:\\LocalMachine\\{store}")
+
+        gpd = (folder / "pbtest.gpd").read_bytes()
+        out = add_and_run("Changed", package(folder, {"pbtest.gpd": gpd + b"\r\n*% changed\r\n"}))
+        assert "changed after it was signed" in out, "a changed package was accepted"
+        out = add_and_run("Unsigned", package(folder, {"pbtest.cat": None}))
+        assert "it isn't signed" in out, "an unsigned package was accepted"
+        assert MODEL not in {driver_of(q) for q in ("Unknown", "Changed", "Unsigned")}
+        print("OK: unknown-publisher, changed and unsigned packages are refused without a prompt")
+        print("Fallback queue driver:", repr(driver_of("Changed")))
+
         out = add_and_run("Signed", package(folder))
         assert "using the vendor driver" in out
         assert driver_of("Signed") == MODEL, driver_of("Signed")
@@ -134,9 +135,6 @@ def main():
         # What Windows itself recorded, to explain a failure.
         print(powershell(
             "Get-PrinterDriver | Format-Table Name, MajorVersion; "
-            "Get-ChildItem $env:windir\\INF\\ntprint*.inf | ForEach-Object { $_.Name; Select-String -Path $_ -Pattern '^\\[|UNIDRV|STDNAMES|CoreDriver' | Select-Object -First 90 -ExpandProperty Line }; "
-            "Get-ChildItem -Recurse $env:windir\\System32\\DriverStore\\FileRepository -Include unidrv*,stdnames.gpd,mxdwdrv* | Format-Table FullName -HideTableHeaders; "
-            "try { Add-PrinterDriver -Name 'Generic / Text Only' -ErrorAction Stop; 'generic ok' } catch { $_.FullyQualifiedErrorId }; "
             "Get-WinEvent -LogName Microsoft-Windows-PrintService/Admin -MaxEvents 15 | Format-List Id, Message; "
             "Get-Content $env:windir\\INF\\setupapi.dev.log -Tail 60"))
         raise
