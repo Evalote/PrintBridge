@@ -179,7 +179,7 @@
             </div>
             <div class="table-wrap">
             <table id="drivers-table">
-              <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Detected via</th><th>Installs on</th></tr></thead>
+              <thead><tr><th>Driver package</th><th>Vendor</th><th>Version</th><th>Installs on</th>{% if user_role == 'admin' %}<th></th>{% endif %}</tr></thead>
               <tbody></tbody>
             </table>
             </div>
@@ -673,11 +673,12 @@ function renderDrivers(auto) {
         ${d.problem ? `<div class="note warn">${icon('alert-triangle')} Can't be installed: ${escapeHtml(d.problem)}.</div>` : ''}
       </div></div></td>
       <td>${escapeHtml(d.vendor) || '—'}</td>
-      <td>${d.version ? `<span class="tag">${escapeHtml(d.version)}</span>` : '<span class="muted">Unknown</span>'}</td>
-      <td class="muted">${detectionLabel(d.detection_method)}</td>
+      <td>${d.version ? `<span class="tag">${escapeHtml(d.version)}</span>` : '<span class="muted">Unknown</span>'}
+        ${d.version ? `<div class="note">${detectionLabel(d.detection_method)}</div>` : ''}</td>
       <td>${d.problem ? '<span class="tag">Stored only</span>' : `<span class="tag accent">${icon('brand-windows')} Windows</span>`}</td>
+      ${IS_ADMIN ? `<td class="end"><button class="danger square" onclick="deleteDriver(${d.id})" title="Delete">${icon('trash')}</button></td>` : ''}
     </tr>`;
-  }).join('') || emptyRow(5, driversCache.length ? 'No drivers match' : 'No driver packages uploaded yet'), auto);
+  }).join('') || emptyRow(IS_ADMIN ? 5 : 4, driversCache.length ? 'No drivers match' : 'No driver packages uploaded yet'), auto);
 }
 
 function renderDevices(auto) {
@@ -919,6 +920,22 @@ function showChosenFile() {
   const file = document.getElementById('d-file').files[0];
   setText('d-file-name', file ? file.name : 'Drop a file here, or click to browse');
   setText('d-file-hint', file ? fileSize(file.size) : "Best: a .zip with the driver's .inf file");
+}
+
+async function deleteDriver(id) {
+  const name = nameById(driversCache, id);
+  const printers = printersCache.filter(p => p.driver_id === id).map(p => p.name);
+  const effect = printers.length
+    ? `These printers will have no driver assigned: ${printers.join(', ')}. Computers that already installed it keep it.`
+    : 'No printer uses it.';
+  if (!confirm(`Delete "${name}" and its files? ${effect}`)) return;
+  try {
+    const res = await fetch(`/api/drivers/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'unknown error');
+  } catch (error) {
+    alert(`Couldn't delete ${name}: ${error.message}`);
+  }
+  refreshAll();
 }
 
 async function uploadDriver(e) {
