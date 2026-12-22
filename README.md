@@ -6,8 +6,8 @@ drivers and gives each printer a permanent quick code. A command-line agent
 device it runs on.
 
 **Status:** an early prototype, not ready for production. Sign-in, roles and
-the core pairing flow work and are covered by automated tests. The agent does
-not install vendor drivers yet. Read
+the core pairing flow work and are covered by automated tests. The agent
+installs vendor drivers on Windows only. Read
 [Known limitations](#known-limitations) before putting it on a shared network.
 
 ## What's here
@@ -119,8 +119,10 @@ All settings are environment variables, and all are optional.
    retired), click **Regenerate** next to that printer — the old code stops
    working immediately and a new one takes its place.
 9. Try uploading a file on the Drivers page. It's stored in the `uploads`
-   folder of the data directory and listed in the drivers table. Uploading a
-   driver doesn't install it on any device yet.
+   folder of the data directory and listed in the drivers table. A `.zip`
+   holding a Windows driver's `.inf` file is installed by the agent once it's
+   assigned to a printer; other files are only stored. See
+   [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md).
 10. To see print jobs on the dashboard, run the agent with `--watch-jobs`
     (see [`agent/README.md`](agent/README.md)).
 
@@ -145,8 +147,9 @@ The Drivers table's "Detected via" column tells you which method found it.
 
 Each printer on the Printers page has a **Driver** dropdown listing every
 uploaded driver — pick one to associate it with that printer, or "No driver
-assigned" to clear it. The server stores this, but the agent doesn't use it
-yet.
+assigned" to clear it. On Windows the agent installs the assigned driver
+(see [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md)); on Linux and macOS
+the assignment is only a record for now.
 
 ## Known limitations
 
@@ -155,7 +158,8 @@ yet.
 - Quick codes never expire and can be reused. Anyone who has one can pair
   until an admin regenerates it.
 - Pairing (`POST /api/pair`) needs only a quick code. It gives the computer its
-  own key, which job reports (`POST /api/print-jobs`) must carry. An admin can
+  own key, which job reports (`POST /api/print-jobs`) and driver downloads must
+  carry. An admin can
   revoke a computer on the Devices page.
 - Wrong guesses are limited over any 5 minutes: 10 passwords per account from
   one address, 50 sign-ins per address, and 30 quick codes per address. Good
@@ -167,8 +171,8 @@ yet.
 
 **Features**
 
-- The agent doesn't install uploaded vendor drivers. See
-  [`agent/README.md`](agent/README.md).
+- The agent installs assigned vendor drivers on Windows only. See
+  [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md).
 - Google and Microsoft sign-in have only been tested against a local fake
   provider. See [`SSO_SETUP.md`](SSO_SETUP.md).
 - A printer's status always reads "online". The server doesn't check it.

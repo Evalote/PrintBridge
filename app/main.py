@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -6,7 +7,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request, Depends
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ from joserfc.errors import JoseError
 
 from . import database as db
 from . import driver_inspect
+from . import driver_package
 from . import auth
 from . import rate_limit
 
@@ -63,6 +65,26 @@ def refuse_if_limited(wait: int):
 @app.on_event("startup")
 def on_startup():
     db.init_db()
+    describe_older_uploads()
+
+
+def describe_older_uploads():
+    """Fill in size, SHA-256 and Windows driver names for packages uploaded
+    before those were recorded. Older versions let a second upload with the same
+    filename overwrite the first, so only the newest row still matches the file."""
+    with db.get_db() as conn:
+        rows = conn.execute(
+            """SELECT MAX(id) AS id, filename FROM drivers
+               GROUP BY filename HAVING SUM(sha256 IS NOT NULL) = 0"""
+        ).fetchall()
+        for row in rows:
+            path = UPLOAD_DIR / (row["filename"] or "")
+            if path.is_file():
+                conn.execute(
+                    "UPDATE drivers SET size = ?, sha256 = ?, windows_models = ? WHERE id = ?",
+                    (path.stat().st_size, driver_package.sha256_file(path),
+                     json.dumps(driver_package.windows_models(path)), row["id"]),
+                )
 
 
 def current_user(request: Request) -> dict | None:
@@ -150,6 +172,9 @@ class PairRequest(BaseModel):
 
 class PrinterDriverUpdate(BaseModel):
     driver_id: int | None = None
+    # Which of the package's Windows driver names to use. Only needed when the
+    # package declares more than one.
+    driver_model: str | None = None
 
 
 class PrinterUpdate(BaseModel):
@@ -270,15 +295,17 @@ def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate, _user: dic
             driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (payload.driver_id,)).fetchone()
             if not driver:
                 raise HTTPException(status_code=404, detail="Driver not found")
+            if payload.driver_model is not None and payload.driver_model not in model_names(driver):
+                raise HTTPException(status_code=422, detail="That driver package doesn't contain this Windows driver name")
             # Keep the free-text `driver` label in sync so older parts of the
             # UI that just display a driver name still show something sane.
             conn.execute(
-                "UPDATE printers SET driver_id = ?, driver = ? WHERE id = ?",
-                (payload.driver_id, driver["name"], printer_id),
+                "UPDATE printers SET driver_id = ?, driver = ?, driver_model = ? WHERE id = ?",
+                (payload.driver_id, driver["name"], payload.driver_model, printer_id),
             )
         else:
             conn.execute(
-                "UPDATE printers SET driver_id = NULL, driver = '' WHERE id = ?",
+                "UPDATE printers SET driver_id = NULL, driver = '', driver_model = NULL WHERE id = ?",
                 (printer_id,),
             )
 
@@ -288,11 +315,59 @@ def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate, _user: dic
 
 # ---------- API: drivers ----------
 
+def models_of(driver) -> list[dict]:
+    return json.loads(driver["windows_models"] or "[]")
+
+
+def model_names(driver) -> list[str]:
+    return list(dict.fromkeys(m["name"] for m in models_of(driver)))
+
+
+def package_for_agent(conn, printer) -> dict | None:
+    """What the agent needs to install the printer's assigned driver, or None if
+    no driver is assigned. `problem` is set when the package can't be installed
+    automatically; the agent then says why and uses the standard driver."""
+    driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (printer["driver_id"],)).fetchone()
+    if not driver:
+        return None
+
+    names = model_names(driver)
+    model = printer["driver_model"] or (names[0] if len(names) == 1 else None)
+    problem = None
+    if not driver["sha256"]:
+        problem = "the server has no checksum for this package; upload it again"
+    elif not names:
+        problem = "the package isn't a .zip containing a Windows printer driver (.inf)"
+    elif model not in names:
+        problem = "the package contains several drivers and none is chosen; choose one on the Printers page"
+
+    return {
+        "id": driver["id"],
+        "filename": driver["name"],
+        "size": driver["size"],
+        "sha256": driver["sha256"],
+        "model": model,
+        "targets": [{"arch": m["arch"], "inf": m["inf"]} for m in models_of(driver) if m["name"] == model],
+        "problem": problem,
+    }
+
+
+def free_upload_path(filename: str) -> Path:
+    """A path in the uploads folder that isn't taken, so that a new upload never
+    replaces the file (and so the checksum) of an earlier driver."""
+    path = UPLOAD_DIR / filename
+    number = 2
+    while path.exists():
+        path = UPLOAD_DIR / f"{Path(filename).stem}-{number}{Path(filename).suffix}"
+        number += 1
+    return path
+
+
 @app.get("/api/drivers")
 def list_drivers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM drivers ORDER BY id").fetchall()
-        return [dict(r) for r in rows]
+        return [{**dict(r), "windows_models": model_names(r)} for r in rows]
 
 
 @app.post("/api/drivers")
@@ -308,7 +383,7 @@ async def upload_driver(
     if not safe_name:
         raise HTTPException(status_code=422, detail="Invalid filename")
     file.filename = safe_name
-    dest = UPLOAD_DIR / file.filename
+    dest = free_upload_path(file.filename)
     contents = await file.read()
     dest.write_bytes(contents)
 
@@ -336,11 +411,16 @@ async def upload_driver(
         final_version = detected["version"] or ""
         detection_method = detected["method"]
 
+    models = driver_package.windows_models(dest)
+    sha256 = driver_package.sha256_file(dest)
+
     with db.get_db() as conn:
         cur = conn.execute(
-            """INSERT INTO drivers (name, vendor, version, filename, detection_method, extracted_filename, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (file.filename, vendor, final_version, file.filename, detection_method, extracted_filename, time.time()),
+            """INSERT INTO drivers (name, vendor, version, filename, detection_method, extracted_filename,
+                                    size, sha256, windows_models, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (file.filename, vendor, final_version, dest.name, detection_method, extracted_filename,
+             len(contents), sha256, json.dumps(models), time.time()),
         )
         return {
             "id": cur.lastrowid,
@@ -349,6 +429,8 @@ async def upload_driver(
             "version": final_version,
             "detection_method": detection_method,
             "extracted_filename": extracted_filename,
+            "sha256": sha256,
+            "windows_models": list(dict.fromkeys(m["name"] for m in models)),
         }
 
 
@@ -393,7 +475,28 @@ def pair_device(payload: PairRequest, request: Request):
             (device_id, printer["id"]),
         )
 
-        return {"device_id": device_id, "device_key": device_key, "printers": [dict(printer)]}
+        return {
+            "device_id": device_id,
+            "device_key": device_key,
+            "printers": [{**dict(printer), "driver_package": package_for_agent(conn, printer)}],
+        }
+
+
+# A computer can only download drivers assigned to printers it is paired with.
+@app.get("/api/agent/drivers/{driver_id}")
+def download_driver(driver_id: int, device: dict = Depends(require_device)):
+    with db.get_db() as conn:
+        driver = conn.execute(
+            """SELECT d.* FROM drivers d
+               JOIN printers p ON p.driver_id = d.id
+               JOIN device_printers dp ON dp.printer_id = p.id
+               WHERE d.id = ? AND dp.device_id = ?""",
+            (driver_id, device["id"]),
+        ).fetchone()
+    path = UPLOAD_DIR / driver["filename"] if driver else None
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="No such driver for this computer")
+    return FileResponse(path, media_type="application/octet-stream")
 
 
 # ---------- API: print jobs ----------

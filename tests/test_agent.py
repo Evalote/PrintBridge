@@ -46,7 +46,7 @@ def test_unreadable_key_file_is_treated_as_no_key(key_path):
 
 def test_agent_against_running_server(client, live_url, key_path, monkeypatch, capsys):
     """The real agent over real HTTP; only the OS print system is faked."""
-    monkeypatch.setattr(agent, "install_printer", lambda printer: "Q")
+    monkeypatch.setattr(agent, "install_printer", lambda printer, *_: "Q")
     monkeypatch.setattr(agent, "get_completed_jobs", lambda queue: [{"external_job_id": "Q-1", "job_name": "doc"}])
 
     def run(printer, *extra):

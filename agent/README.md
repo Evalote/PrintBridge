@@ -17,13 +17,13 @@ strategies, in order:
    IPP (older printers, or the address is just a raw socket), the agent
    registers a basic queue instead. This doesn't need
    to contact the printer, but skips printer-specific features like stapling or tray selection — you'd need
-   the actual OEM driver installed for that, which is a future step (see
-   note at the bottom).
+   the actual OEM driver installed for that, which the agent only
+   does on Windows so far (see the note at the bottom).
 
 On **Windows** it runs the `Add-PrinterPort` and `Add-Printer` PowerShell
-cmdlets with the "Microsoft IPP Class Driver". There is no fallback, so older
-printers that don't speak IPP need their vendor driver, which the agent doesn't
-install yet.
+cmdlets with the "Microsoft IPP Class Driver". If the admin assigned a
+vendor driver, it tries that first. Older printers that don't speak IPP need
+one.
 
 Both need the printer's network address to be set in the admin console
 (Printers page → Address).
@@ -82,7 +82,7 @@ Verify it actually landed in your OS's printer list:
 ## This computer's key
 
 The first time it pairs, the server gives this computer its own secret key,
-which the agent sends when it reports print jobs. Pairing with another printer
+which the agent sends when it reports print jobs or downloads a driver. Pairing with another printer
 later reuses the key, so the computer appears only once on the Devices page.
 
 The key is saved where only you or an administrator can read it:
@@ -100,12 +100,12 @@ copy the key, so use HTTPS where you can.
 
 ## Known limitations (by design, for this stage)
 
-- **No vendor OEM driver installation yet.** This pass gets you a real,
-  working print queue via IPP Everywhere or raw sockets — good enough for
-  plain printing on most modern hardware. Installing an actual downloaded
-  OEM driver package (the `.exe`/`.ppd`/`.dmg` files from the Drivers page)
-  is a bigger next step: it means silently running the manufacturer's own
-  installer or importing their PPD, which differs per vendor and per OS.
+- **Vendor drivers install on Windows only.** If the printer has a driver
+  package assigned in the admin console, the Windows agent installs it, and
+  goes back to the standard driver if it can't. The package must be a `.zip`
+  containing the driver's `.inf` file; setup programs are never run. On Linux
+  and macOS an assigned driver is ignored for now. See
+  [`docs/VENDOR_DRIVERS.md`](../docs/VENDOR_DRIVERS.md).
 - Anyone with a quick code can pair a computer. An admin can cut one off with
   **Revoke** on the Devices page.
 - Job reports don't include the page count on Linux and macOS.

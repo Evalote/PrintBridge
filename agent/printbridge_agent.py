@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -20,9 +21,11 @@ import shutil
 import socket as socket_module
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 import json
 from datetime import datetime
 from pathlib import Path
@@ -383,7 +386,197 @@ try {{
     return None
 
 
-def install_printer(printer: dict) -> str | None:
+class DriverError(Exception):
+    """The vendor driver can't be used. The message is shown to the person, and
+    the agent goes on to the standard driver."""
+
+
+MAX_PACKAGE_BYTES = 2 * 1024 ** 3
+MAX_UNPACKED_BYTES = 4 * 1024 ** 3
+
+# Windows' own error numbers for refusing a driver package.
+DRIVER_STORE_ERRORS = {
+    0x800B0109: "this computer doesn't trust its publisher",
+    0xE000022F: "it isn't signed",
+    0xE0000235: "64-bit Windows needs the 64-bit version of Python for this",
+    0xE0000242: "its signature can't be traced to a publisher this computer trusts",
+    0xE0000243: "this computer isn't set up to trust its publisher",
+    0xE000024B: "a file in it was changed after it was signed",
+}
+
+# Every value reaches PowerShell as an environment variable and never as script
+# text: driver names contain spaces, brackets and quotes, and this runs elevated.
+INSTALL_VENDOR_PS = """
+$ErrorActionPreference = 'Stop'
+try {
+    Add-PrinterDriver -Name $env:PB_DRIVER
+    if (-not (Get-PrinterPort -Name $env:PB_PORT -ErrorAction SilentlyContinue)) {
+        Add-PrinterPort -Name $env:PB_PORT -PrinterHostAddress $env:PB_HOST -PortNumber ([int]$env:PB_TCP)
+    }
+    if (Get-Printer -Name $env:PB_QUEUE -ErrorAction SilentlyContinue) {
+        Set-Printer -Name $env:PB_QUEUE -DriverName $env:PB_DRIVER -PortName $env:PB_PORT
+    } else {
+        Add-Printer -Name $env:PB_QUEUE -DriverName $env:PB_DRIVER -PortName $env:PB_PORT
+    }
+    exit 0
+} catch {
+    [Console]::Error.WriteLine("$($_.Exception.Message) [$($_.FullyQualifiedErrorId)]")
+    exit 1
+}
+"""
+
+
+def windows_arch() -> str:
+    machine = platform.machine().lower()
+    return {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(machine, "x86")
+
+
+def is_windows_admin() -> bool:
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def windows_tool(name: str) -> str:
+    """Full path of a program in System32, so an elevated run can't pick up a
+    lookalike from PATH. 32-bit Python has to go through Sysnative to see it."""
+    root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    native = root / "Sysnative" / name
+    return str(native if native.exists() else root / "System32" / name)
+
+
+def add_to_driver_store(inf: Path):
+    """Adds a driver package to Windows without ever showing a prompt.
+
+    pnputil isn't used because for an unsigned or altered package it can wait
+    on a warning that someone could click through. In non-interactive mode
+    Windows fails instead, so only packages it trusts are added."""
+    import ctypes
+    from ctypes import wintypes
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    setupapi.SetupSetNonInteractiveMode.argtypes = [wintypes.BOOL]
+    setupapi.SetupCopyOEMInfW.argtypes = [
+        wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    setupapi.SetupCopyOEMInfW.restype = wintypes.BOOL
+
+    setupapi.SetupSetNonInteractiveMode(True)
+    source_is_a_folder = 1  # SPOST_PATH
+    if not setupapi.SetupCopyOEMInfW(str(inf), str(inf.parent), source_is_a_folder, 0, None, 0, None, None):
+        error = ctypes.get_last_error()  # signed, which is what FormatError needs
+        code = error & 0xFFFFFFFF
+        reason = DRIVER_STORE_ERRORS.get(code) or ctypes.FormatError(error).strip()
+        raise DriverError(f"Windows refused the driver package: {reason} (error 0x{code:08X})")
+
+
+def raw_port(uri: str) -> tuple[str, int]:
+    """The host and TCP port a vendor driver should print to.
+
+    GUESS: vendor drivers send the printer's own language to a raw port, so an
+    ipp:// address is turned into port 9100 on the same host. Most network
+    printers listen there, but an admin can switch it off."""
+    match = re.fullmatch(r"(socket|ipps?|https?)://([A-Za-z0-9._-]+)(?::(\d{1,5}))?(?:/.*)?", uri)
+    if not match:
+        raise DriverError(f"vendor drivers can't be used with the address '{uri}' yet")
+    scheme, host, port = match.groups()
+    return host, int(port) if scheme == "socket" and port else 9100
+
+
+def download_package(server: str, key: str | None, package: dict, dest: Path):
+    """Downloads the driver package and checks its size and SHA-256.
+
+    This catches damaged and mixed-up files. It isn't proof against someone
+    altering traffic on a plain http:// network, because the checksum travels
+    the same way: the driver's signature, checked by Windows, covers that."""
+    size = package["size"]
+    if size > MAX_PACKAGE_BYTES:
+        raise DriverError("the driver package is too large")
+    request = urllib.request.Request(f"{server.rstrip('/')}/api/agent/drivers/{int(package['id'])}")
+    if key:
+        request.add_unredirected_header("Authorization", f"Bearer {key}")
+    digest, received = hashlib.sha256(), 0
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, dest.open("wb") as out:
+            while chunk := response.read(1024 * 1024):
+                received += len(chunk)
+                if received > size:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+    except OSError as e:  # URLError, HTTPError and timeouts are all OSErrors
+        raise DriverError(f"the driver download failed ({e})")
+    if received != size or digest.hexdigest() != package["sha256"]:
+        raise DriverError("the downloaded driver doesn't match the server's checksum, so it was discarded")
+
+
+def unpack_package(archive: Path, dest: Path):
+    root = dest.resolve()
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            entries = zf.infolist()
+            if sum(e.file_size for e in entries) > MAX_UNPACKED_BYTES:
+                raise DriverError("the driver package is too large once unpacked")
+            for entry in entries:
+                if ".." in re.split(r"[\\/]", entry.filename) or not (root / entry.filename).resolve().is_relative_to(root):
+                    raise DriverError("the driver package contains an unsafe file path")
+            zf.extractall(root)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as e:
+        raise DriverError(f"the driver package couldn't be unpacked ({e})")
+
+
+def run_windows(command: list[str], timeout: int, **kwargs) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, capture_output=True, text=True, errors="replace",
+                              timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise DriverError("Windows took too long to install the driver")
+    except OSError as e:
+        raise DriverError(f"a Windows tool couldn't be started ({e})")
+
+
+def install_windows_vendor(name: str, uri: str, package: dict, server: str, key: str | None) -> str:
+    """Installs the printer with its assigned vendor driver, or raises DriverError.
+
+    Only the driver files are added, through Windows' own driver store. No setup
+    program from the package is run. Windows checks the driver's signature when
+    it is added, and refuses a package that is unsigned, altered or not trusted."""
+    if package.get("problem"):
+        raise DriverError(package["problem"])
+    host, tcp_port = raw_port(uri)
+    arch = windows_arch()
+    inf = next((t["inf"] for t in package["targets"] if t["arch"] == arch), None)
+    if not inf:
+        raise DriverError(f"'{package['model']}' has no version for this computer's processor ({arch})")
+    if not is_windows_admin():
+        raise DriverError("installing a driver needs an Administrator window")
+
+    queue = sanitize_queue_name(name)
+    with tempfile.TemporaryDirectory(prefix="printbridge-", ignore_cleanup_errors=True) as tmp:
+        archive, folder = Path(tmp) / "package.zip", Path(tmp) / "driver"
+        print(f"  Downloading driver package {package['filename']} ...")
+        download_package(server, key, package, archive)
+        unpack_package(archive, folder)
+        inf_path = (folder / inf).resolve()
+        if not inf_path.is_relative_to(folder.resolve()) or not inf_path.is_file():
+            raise DriverError("the driver's .inf file is missing from the package")
+
+        print(f"  Adding '{package['model']}' to Windows ...")
+        add_to_driver_store(inf_path)
+
+    result = run_windows(
+        [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
+         "-Command", INSTALL_VENDOR_PS],
+        timeout=180,
+        env={**os.environ, "PB_DRIVER": package["model"], "PB_QUEUE": queue, "PB_HOST": host,
+             "PB_TCP": str(tcp_port), "PB_PORT": f"PB_{host}_{tcp_port}"},
+    )
+    if result.returncode != 0:
+        raise DriverError(f"Windows couldn't set up the printer with this driver: {' '.join(result.stderr.split())}")
+    print(f"  Installed '{queue}' using the vendor driver '{package['model']}'.")
+    return queue
+
+
+def install_printer(printer: dict, server: str = "", key: str | None = None) -> str | None:
     name = printer["name"]
     uri = printer.get("printer_uri")
     print(f"\nInstalling: {name}")
@@ -394,9 +587,19 @@ def install_printer(printer: dict) -> str | None:
         return None
 
     system = platform.system()
+    package = printer.get("driver_package")
     if system in ("Linux", "Darwin"):
+        if package:
+            print("  A vendor driver is assigned, but the agent only installs those on Windows so far.")
         return install_linux_or_mac(name, uri)
     elif system == "Windows":
+        if package:
+            try:
+                return install_windows_vendor(name, uri, package, server, key)
+            except DriverError as e:
+                print(f"  Vendor driver not used: {e}.")
+                print("  Trying the standard Windows driver instead. Features such as stapling or tray")
+                print("  selection may be missing.")
         return install_windows(name, uri)
     else:
         print(f"  Unsupported OS: {system}")
@@ -423,7 +626,7 @@ def main():
     ok, failed = 0, 0
     watched = []
     for printer in printers:
-        queue = install_printer(printer)
+        queue = install_printer(printer, args.server, key)
         if queue:
             ok += 1
             watched.append({"printer_id": printer["id"], "queue": queue})

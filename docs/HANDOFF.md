@@ -9,7 +9,7 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 1. React mockup → runnable FastAPI + SQLite backend, admin pages, device-pairing page.
 2. Permanent per-printer quick codes (replaced expiring codes), regenerate button.
 3. Client agent: Linux/macOS via CUPS (driverless IPP Everywhere → raw fallback); Windows via PowerShell + "Microsoft IPP Class Driver". **Confirmed working on a Windows PC incl. test page.**
-4. Drivers: upload, version detection (PPD header → PE resource → filename; manual wins), zip extraction + installer selection, assign driver to printer. Uploading does **not** install OEM drivers on clients.
+4. Drivers: upload, version detection (PPD header → PE resource → filename; manual wins), zip extraction + installer selection, assign driver to printer. Windows clients install the assigned driver since 2026-12 (`docs/VENDOR_DRIVERS.md`).
 5. Admin polish: edit/delete printers, zero-printer onboarding, real print-job tracking + dashboard stats.
 6. Deployment: Dockerfile → GitHub Actions → GHCR → TrueNAS SCALE 25.10.6 Custom App (port 8000, host-path volume at `/data`). **Confirmed running; agent on desktop → TrueNAS works.**
 7. SSO (authlib OIDC, env-var configured), local accounts (bcrypt), separate Google/Microsoft/Users tabs, admin/user roles.
