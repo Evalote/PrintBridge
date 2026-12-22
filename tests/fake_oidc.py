@@ -21,6 +21,10 @@ class FakeOIDC:
         self.client_id, self.client_secret = client_id, client_secret
         self.key = JsonWebKey.generate_key("RSA", 2048, is_private=True, options={"kid": "k1"})
         self.codes: dict[str, dict] = {}
+        # Set to imitate Microsoft's "common" address: discovery publishes this
+        # template as the issuer, and each signing key says who it may sign for.
+        self.issuer_template = None
+        self.key_issuer = None
         self.next_identity = {"sub": "sub-1", "email": "sso@example.com", "name": "SSO User"}
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         self.base = f"http://127.0.0.1:{self.port}"
@@ -35,14 +39,17 @@ class FakeOIDC:
 
         @app.get("/.well-known/openid-configuration")
         def discovery():
-            return {"issuer": self.base, "authorization_endpoint": f"{self.base}/authorize",
+            return {"issuer": self.issuer_template or self.base, "authorization_endpoint": f"{self.base}/authorize",
                     "token_endpoint": f"{self.base}/token", "jwks_uri": f"{self.base}/jwks",
                     "response_types_supported": ["code"], "subject_types_supported": ["public"],
                     "id_token_signing_alg_values_supported": ["RS256"]}
 
         @app.get("/jwks")
         def jwks():
-            return {"keys": [self.key.as_dict(is_private=False)]}
+            key = self.key.as_dict(is_private=False)
+            if self.key_issuer:
+                key["issuer"] = self.key_issuer
+            return {"keys": [key]}
 
         @app.get("/authorize")
         def authorize(redirect_uri: str, state: str, nonce: str = ""):

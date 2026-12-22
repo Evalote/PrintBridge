@@ -155,9 +155,14 @@ yet.
 
 - Quick codes never expire and can be reused. Anyone who has one can pair
   until an admin regenerates it.
-- Pairing (`POST /api/pair`) and job reports (`POST /api/print-jobs`) need no
-  sign-in, because the agent has none. There is no rate limit on them or on
-  sign-in attempts.
+- Pairing (`POST /api/pair`) needs only a quick code. It gives the computer its
+  own key, which job reports (`POST /api/print-jobs`) must carry. An admin can
+  revoke a computer on the Devices page.
+- Wrong guesses are limited over any 5 minutes: 10 passwords per account from
+  one address, 50 sign-ins per address, and 30 quick codes per address. Good
+  sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
+  with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
+  the proxy's address and its limits.
 - The server speaks plain HTTP. Put it behind an HTTPS reverse proxy for
   anything beyond a trusted test network, and don't expose it to the internet.
 
@@ -166,7 +171,7 @@ yet.
 - The agent doesn't install uploaded vendor drivers. See
   [`agent/README.md`](agent/README.md).
 - Google and Microsoft sign-in have only been tested against a local fake
-  provider. See [`SSO_SETUP.md`](SSO_SETUP.md) for known problems.
+  provider. See [`SSO_SETUP.md`](SSO_SETUP.md).
 - A printer's status always reads "online". The server doesn't check it.
 - The console loads its icons from a public CDN, so they're missing on
   networks without internet access.

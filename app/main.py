@@ -1,3 +1,5 @@
+import hashlib
+import logging
 import os
 import secrets
 import time
@@ -10,12 +12,15 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.base_client.errors import OAuthError
+from joserfc.errors import JoseError
 
 from . import database as db
 from . import driver_inspect
 from . import auth
+from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
+logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="PrintBridge (prototype)")
 
@@ -31,6 +36,28 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 UPLOAD_DIR = db.DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
+
+
+# How many wrong guesses are allowed in 5 minutes. The per-address login limit
+# is looser because an office can share one address, and it stops one machine
+# from trying a common password against many accounts.
+login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
+login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
+pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
+
+
+def client_address(request: Request) -> str:
+    return rate_limit.client_key(request.client.host if request.client else None)
+
+
+def refuse_if_limited(wait: int):
+    if wait:
+        minutes = -(-wait // 60)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+            headers={"Retry-After": str(wait)},
+        )
 
 
 @app.on_event("startup")
@@ -75,6 +102,37 @@ def require_admin(request: Request) -> dict:
     return user
 
 
+def hash_device_key(key: str) -> str:
+    # Keys are long and random, so a plain SHA-256 is enough; the slow
+    # hashing used for passwords only matters for guessable secrets.
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def current_device(request: Request) -> dict | None:
+    """The paired computer whose key came with this request, if any."""
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not key.strip():
+        return None
+    with db.get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM devices WHERE key_hash = ? AND revoked_at IS NULL",
+            (hash_device_key(key.strip()),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def require_device(request: Request) -> dict:
+    """FastAPI dependency for routes that only a paired agent may call."""
+    device = current_device(request)
+    if not device:
+        raise HTTPException(
+            status_code=401,
+            detail="This computer's key is missing or no longer valid. Pair it again with a quick code.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return device
+
+
 # ---------- Pydantic models ----------
 
 class PrinterCreate(BaseModel):
@@ -102,7 +160,6 @@ class PrinterUpdate(BaseModel):
 
 class PrintJobReport(BaseModel):
     printer_id: int
-    device_id: int | None = None
     external_job_id: str
     job_name: str = ""
     pages: int | None = None
@@ -301,26 +358,42 @@ async def upload_driver(
 # that's the point of a permanent code shared across a team.
 
 @app.post("/api/pair")
-def pair_device(payload: PairRequest):
+def pair_device(payload: PairRequest, request: Request):
+    address = client_address(request)
+    refuse_if_limited(pair_limiter.start(address))
+    device = current_device(request)
     with db.get_db() as conn:
         printer = conn.execute(
             "SELECT * FROM printers WHERE quick_code = ?", (payload.code.strip().upper(),)
         ).fetchone()
         if not printer:
             raise HTTPException(status_code=404, detail="Invalid code")
+        pair_limiter.succeeded(address)
 
-        cur = conn.execute(
-            "INSERT INTO devices (name, os, paired_at) VALUES (?, ?, ?)",
-            (payload.device_name, payload.os, time.time()),
-        )
-        device_id = cur.lastrowid
+        # A computer that already has a valid key keeps its entry and just gets
+        # another printer. Anything else is a new computer with a new key,
+        # which is returned this once and stored only as a hash.
+        device_key = None
+        if device:
+            device_id = device["id"]
+            conn.execute(
+                "UPDATE devices SET name = ?, os = ? WHERE id = ?",
+                (payload.device_name, payload.os, device_id),
+            )
+        else:
+            device_key = secrets.token_urlsafe(32)
+            cur = conn.execute(
+                "INSERT INTO devices (name, os, paired_at, key_hash) VALUES (?, ?, ?, ?)",
+                (payload.device_name, payload.os, time.time(), hash_device_key(device_key)),
+            )
+            device_id = cur.lastrowid
 
         conn.execute(
             "INSERT OR IGNORE INTO device_printers (device_id, printer_id) VALUES (?, ?)",
             (device_id, printer["id"]),
         )
 
-        return {"device_id": device_id, "printers": [dict(printer)]}
+        return {"device_id": device_id, "device_key": device_key, "printers": [dict(printer)]}
 
 
 # ---------- API: print jobs ----------
@@ -330,27 +403,38 @@ def pair_device(payload: PairRequest):
 # local print queue's history, after the fact.
 
 @app.post("/api/print-jobs")
-def report_print_job(payload: PrintJobReport):
+def report_print_job(payload: PrintJobReport, device: dict = Depends(require_device)):
     with db.get_db() as conn:
-        printer = conn.execute("SELECT id FROM printers WHERE id = ?", (payload.printer_id,)).fetchone()
-        if not printer:
-            raise HTTPException(status_code=404, detail="Printer not found")
-
-        if payload.device_id is not None:
-            device = conn.execute("SELECT id FROM devices WHERE id = ?", (payload.device_id,)).fetchone()
-            if not device:
-                raise HTTPException(status_code=404, detail="Device not found")
+        paired = conn.execute(
+            "SELECT 1 FROM device_printers WHERE device_id = ? AND printer_id = ?",
+            (device["id"], payload.printer_id),
+        ).fetchone()
+        if not paired:
+            raise HTTPException(status_code=403, detail="This computer isn't paired with that printer")
 
         completed_at = payload.completed_at if payload.completed_at is not None else time.time()
 
-        # INSERT OR IGNORE + the UNIQUE(printer_id, external_job_id) constraint
-        # makes this safe to call repeatedly with the same job — the agent
-        # doesn't have to perfectly track what it already reported.
+        # A computer that was paired again is a new device to us, but it still
+        # re-sends its old job history. Same name, job number and finish time
+        # means the same job, so don't count it a second time.
+        if payload.completed_at is not None and conn.execute(
+            """SELECT 1 FROM print_jobs j JOIN devices d ON d.id = j.device_id
+               WHERE j.printer_id = ? AND j.external_job_id = ? AND j.completed_at = ?
+                 AND j.device_id != ? AND d.name = ?""",
+            (payload.printer_id, payload.external_job_id, payload.completed_at,
+             device["id"], device["name"]),
+        ).fetchone():
+            return {"recorded": False, "already_existed": True}
+
+        # INSERT OR IGNORE + the UNIQUE(printer_id, device_id, external_job_id)
+        # constraint makes this safe to call repeatedly with the same job — the
+        # agent doesn't have to perfectly track what it already reported. The
+        # device is part of it because each computer numbers its own jobs.
         cur = conn.execute(
             """INSERT OR IGNORE INTO print_jobs
                (printer_id, device_id, external_job_id, job_name, pages, completed_at, reported_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (payload.printer_id, payload.device_id, payload.external_job_id,
+            (payload.printer_id, device["id"], payload.external_job_id,
              payload.job_name, payload.pages, completed_at, time.time()),
         )
         return {"recorded": cur.rowcount > 0, "already_existed": cur.rowcount == 0}
@@ -399,8 +483,29 @@ def list_devices(_user: dict = Depends(require_login)):
                    WHERE dp.device_id = ?""",
                 (r["id"],),
             ).fetchall()
-            result.append({**dict(r), "printers": [dict(p) for p in printers]})
+            device = dict(r)
+            has_key = device.pop("key_hash") is not None
+            if device["revoked_at"] is not None:
+                device["status"] = "revoked"
+            else:
+                # No key: paired before keys existed, so it has to pair again.
+                device["status"] = "active" if has_key else "needs_pairing"
+            result.append({**device, "printers": [dict(p) for p in printers]})
         return result
+
+
+@app.post("/api/devices/{device_id}/revoke")
+def revoke_device(device_id: int, _user: dict = Depends(require_admin)):
+    """Stop accepting this computer's key. Printers already installed on it
+    keep working, because jobs go straight from the computer to the printer."""
+    with db.get_db() as conn:
+        if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Device not found")
+        conn.execute(
+            "UPDATE devices SET key_hash = NULL, revoked_at = COALESCE(revoked_at, ?) WHERE id = ?",
+            (time.time(), device_id),
+        )
+        return {"revoked": True, "id": device_id}
 
 
 # ---------- Pages ----------
@@ -452,13 +557,18 @@ async def auth_callback(request: Request, provider: str):
 
     client = auth.oauth.create_client(provider)
     try:
-        token = await client.authorize_access_token(request)
+        token = await client.authorize_access_token(
+            request, claims_options=await auth.id_token_claims_options(client))
     except OAuthError as e:
         # Covers CSRF state mismatches, expired/reused authorization codes,
         # and similar — anything where the callback doesn't check out
         # cleanly. Send back to login with a plain-language reason rather
         # than a raw 500/traceback.
         return RedirectResponse(url=f"/login?error={e.error}")
+    except JoseError as e:
+        # The ID token didn't check out: wrong issuer, audience, signature...
+        logger.warning("Rejected the ID token from %s: %s", provider, e)
+        return RedirectResponse(url="/login?error=invalid_id_token")
 
     claims = token.get("userinfo")
     if not claims:
@@ -469,6 +579,8 @@ async def auth_callback(request: Request, provider: str):
 
     try:
         user = auth.upsert_user_from_claims(provider, claims)
+    except auth.EmailAlreadyUsed:
+        return RedirectResponse(url="/login?error=email_already_used")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -491,9 +603,18 @@ def auth_logout(request: Request):
 
 @app.post("/auth/login/local")
 def auth_login_local(payload: LocalLoginRequest, request: Request):
+    address = client_address(request)
+    # Counted per account *and* address, so someone guessing from elsewhere
+    # can't lock the real owner out. Real emails fit in 320 characters.
+    account = (address, payload.email.strip().lower()[:320])
+    refuse_if_limited(login_address_limiter.start(address))
+    refuse_if_limited(login_account_limiter.start(account))
+
     user = auth.verify_local_login(payload.email, payload.password)
     if not user:
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    login_address_limiter.succeeded(address)
+    login_account_limiter.succeeded(account, forget_failures=True)
 
     request.session["user"] = {
         "id": user["id"],

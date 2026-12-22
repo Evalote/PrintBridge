@@ -61,7 +61,7 @@ def test_last_admin_protected(secured):
     assert admin.post(f"/api/users/{aid}/role", json={"role": "user"}).status_code == 200
 
 
-def test_pair_and_job_report_stay_open_when_locked_down(secured):
+def test_agent_needs_no_login_when_locked_down(secured):
     admin, _ = secured
     p = admin.post("/api/printers", json={"name": "A"}).json()
     from fastapi.testclient import TestClient
@@ -69,7 +69,8 @@ def test_pair_and_job_report_stay_open_when_locked_down(secured):
     assert anon.get("/api/printers").status_code == 401
     d = anon.post("/api/pair", json={"code": p["quick_code"], "device_name": "pc"})
     assert d.status_code == 200
-    assert anon.post("/api/print-jobs", json={"printer_id": p["id"], "external_job_id": "1"}).status_code == 200
+    assert anon.post("/api/print-jobs", json={"printer_id": p["id"], "external_job_id": "1"},
+                     headers={"Authorization": f"Bearer {d.json()['device_key']}"}).status_code == 200
     assert anon.get("/device").status_code == 200
 
 

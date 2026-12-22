@@ -4,12 +4,15 @@ import time, so every test gets a *fresh* import of the app against a temp
 data directory. That keeps tests isolated without changing app code.
 """
 import importlib
+import socket
 import sys
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.main"]
+APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):
@@ -71,3 +74,21 @@ def secured(make_client):
         return c
 
     return admin, user_client
+
+
+@pytest.fixture
+def live_url(client):
+    """The `client` app, also served on a real port for the browser and the agent."""
+    import uvicorn
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(client.main.app, log_level="warning"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.time() + 10
+    while not server.started and time.time() < deadline:
+        time.sleep(0.05)
+    assert server.started
+    yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+    server.should_exit = True
+    thread.join(timeout=10)
