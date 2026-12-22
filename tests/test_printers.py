@@ -1,4 +1,6 @@
 import re
+import sys
+from pathlib import Path
 
 CODE_RE = re.compile(r"^[0-9ACDEFGHJKMNPQRTUVWXY]{6}$")
 
@@ -20,6 +22,31 @@ def test_edit_and_blank_name_rejected(client):
     assert r.json()["name"] == "B" and r.json()["location"] == "Lobby"
     assert client.patch(f"/api/printers/{pid}", json={"name": "  "}).status_code == 422
     assert client.patch("/api/printers/999", json={"name": "x"}).status_code == 404
+
+
+def test_names_that_match_on_a_computer_are_refused(client):
+    """Regression: the second printer silently replaced the first on computers."""
+    first = client.post("/api/printers", json={"name": "HP 2nd floor"}).json()
+    r = client.post("/api/printers", json={"name": "hp-2nd-floor"})
+    assert r.status_code == 409 and "HP 2nd floor" in r.json()["detail"]
+    other = client.post("/api/printers", json={"name": "HP 3rd floor"}).json()
+    assert client.patch(f"/api/printers/{other['id']}", json={"name": "HP/2nd/floor"}).status_code == 409
+    # The console sends the name along with every edit.
+    assert client.patch(f"/api/printers/{first['id']}", json={"name": "HP 2nd floor", "location": "x"}).status_code == 200
+    assert client.patch(f"/api/printers/{first['id']}", json={"name": "HP 2nd Floor"}).status_code == 200
+
+
+def test_missing_name_is_refused(client):
+    pid = client.post("/api/printers", json={"name": "A"}).json()["id"]
+    assert client.post("/api/printers", json={"name": "  "}).status_code == 422
+    assert client.patch(f"/api/printers/{pid}", json={"name": None}).status_code == 422
+
+
+def test_server_and_agent_simplify_names_the_same_way(client):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent"))
+    import printbridge_agent as agent
+    for name in ("Front Desk / 2nd Floor!", "Büro-Drucker", "__x__", "!!!", "A_b"):
+        assert client.main.queue_name(name) == agent.sanitize_queue_name(name).casefold()
 
 
 def test_regenerate_code_changes_it(client):

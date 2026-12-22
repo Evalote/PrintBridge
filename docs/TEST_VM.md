@@ -70,7 +70,7 @@ edit the two printers if it changes.
 
 ## Known limits
 
-- The Windows agent uses only the host part of a printer's address and always
+- For `ipp://` addresses the Windows agent uses only the host part and
   connects to port 9100. On Windows, "Virtual IPP" therefore arrives at the raw
   printer: look for its output in `raw/`, not `ipp/`.
 - The virtual printers save files. They cannot show problems with paper, trays,

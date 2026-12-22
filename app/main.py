@@ -242,9 +242,27 @@ def list_printers(_user: dict = Depends(require_login)):
         return [dict(r) for r in rows]
 
 
+def queue_name(name: str) -> str:
+    """The name a printer gets on a computer, ignoring case. Must follow
+    sanitize_queue_name in the agent (a test checks this)."""
+    return ("".join(c if c.isalnum() else "_" for c in name).strip("_") or "printer").casefold()
+
+
+def check_printer_name(conn, name: str | None, printer_id: int | None = None):
+    """Two printers with the same name on a computer would replace each other there."""
+    if not (name or "").strip():
+        raise HTTPException(status_code=422, detail="Printer name can't be empty")
+    for other in conn.execute("SELECT id, name FROM printers"):
+        if other["id"] != printer_id and queue_name(other["name"]) == queue_name(name):
+            raise HTTPException(status_code=409, detail=(
+                f"The name is too similar to the printer \"{other['name']}\". Computers couldn't tell them apart, "
+                "so add something like the room or floor."))
+
+
 @app.post("/api/printers")
 def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
+        check_printer_name(conn, payload.name)
         code = db.generate_code()
         cur = conn.execute(
             "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, created_at) VALUES (?, ?, ?, 'online', ?, ?, ?)",
@@ -264,9 +282,9 @@ def update_printer(printer_id: int, payload: PrinterUpdate, _user: dict = Depend
         if not updates:
             return dict(existing)
 
-        # Name is required and can't be blanked out via edit.
-        if "name" in updates and not updates["name"].strip():
-            raise HTTPException(status_code=422, detail="Printer name can't be empty")
+        # An unchanged name is fine, so older printers with similar names stay editable.
+        if "name" in updates and updates["name"] != existing["name"]:
+            check_printer_name(conn, updates["name"], printer_id)
 
         set_clause = ", ".join(f"{key} = ?" for key in updates)
         values = list(updates.values()) + [printer_id]

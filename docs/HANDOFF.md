@@ -28,7 +28,7 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 | OIDC flow | ✅ against local fake provider only. ❌ real Google/Microsoft never tested. Microsoft without a tenant ID (`common`) is tested the same way |
 | Linux agent vs real CUPS | ✅ manually earlier; ❌ not yet automated (`scripts/e2e_cups.sh` unrun) |
 | Windows install | ✅ confirmed manually; ❌ not automated |
-| Windows job reader (event 307) | ❌ untested |
+| Windows job reader (event 307) | ✅ in `windows-driver.yml` (Windows Server) |
 | PE ProductVersion detection on real installer | ❌ untested |
 | Admin UI in a real browser | ✅ Chromium, `tests/test_admin_ui.py` (main actions, filters, chart, window widths) |
 | Docker image build | ✅ via GitHub Actions (green earlier) |
