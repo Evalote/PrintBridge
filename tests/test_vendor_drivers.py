@@ -122,9 +122,16 @@ def test_several_drivers_need_a_choice(client):
     assert package["problem"] is None and package["model"] == PS
 
 
-def test_setup_program_is_reported_as_not_installable(client):
-    printer, _ = printer_with(client, b"MZ", filename="setup.exe")
-    assert ".inf" in pair(client, printer["quick_code"])["driver_package"]["problem"]
+@pytest.mark.parametrize("filename, data, advice", [
+    ("BRPRM22A.INF", INF.encode(), "zip the whole folder"),
+    ("setup.exe", b"MZ", "setup programs are never run"),
+    ("mac.zip", make_zip({"driver.pkg": b"x"}), "no Windows printer driver"),
+    ("acme.ppd", b"*PPD-Adobe", "only a .zip"),
+])
+def test_uninstallable_uploads_say_what_to_do(client, filename, data, advice):
+    printer, _ = printer_with(client, data, filename=filename)
+    assert advice in pair(client, printer["quick_code"])["driver_package"]["problem"]
+    assert advice in client.get("/api/drivers").json()[0]["problem"]
 
 
 def test_no_driver_assigned(client):
@@ -298,3 +305,21 @@ def test_linux_and_mac_keep_their_current_install(monkeypatch, capsys):
     monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri: "q")
     assert agent.install_printer(job(GOOD), "http://s", "KEY") == "q"
     assert "only installs those on Windows" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("address, expected", [
+    ("192.168.1.50", "ipp://192.168.1.50/ipp/print"),
+    (" printer.lan:631 ", "ipp://printer.lan/ipp/print"),
+    ("192.168.1.50:9100", "socket://192.168.1.50:9100"),
+    ("socket://p:9101", "socket://p:9101"),
+    ('x"; calc', 'x"; calc'),
+])
+def test_plain_addresses_are_completed(address, expected):
+    assert agent.full_address(address) == expected
+
+
+def test_vendor_driver_with_a_plain_address(windows, serve):
+    serve(GOOD)
+    assert agent.install_printer({**job(GOOD), "printer_uri": "192.168.1.50"}, "http://s", "KEY") == "Front_Desk"
+    [(_, options)] = windows.commands
+    assert options["env"]["PB_HOST"] == "192.168.1.50" and options["env"]["PB_TCP"] == "9100"

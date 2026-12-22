@@ -325,6 +325,22 @@ def model_names(driver) -> list[str]:
     return list(dict.fromkeys(m["name"] for m in models_of(driver)))
 
 
+def install_problem(driver) -> str | None:
+    """Why the agent can't install this package, and what to do about it.
+    Shown in the console and printed by the agent, so it has no capital or full stop."""
+    if models_of(driver):
+        return None if driver["sha256"] else "the server has no checksum for this package; upload it again"
+    extension = Path(driver["name"]).suffix.lower()
+    if extension == ".inf":
+        return "a .inf file needs the files next to it; zip the whole folder it came in and upload the .zip"
+    if extension in (".exe", ".msi"):
+        return ("setup programs are never run; unpack it, for example with 7-Zip, then zip the folder "
+                "that holds the .inf file and upload the .zip")
+    if extension == ".zip":
+        return "no Windows printer driver (.inf) was found in this .zip"
+    return "only a .zip with a Windows printer driver (.inf) can be installed automatically"
+
+
 def package_for_agent(conn, printer) -> dict | None:
     """What the agent needs to install the printer's assigned driver, or None if
     no driver is assigned. `problem` is set when the package can't be installed
@@ -335,12 +351,8 @@ def package_for_agent(conn, printer) -> dict | None:
 
     names = model_names(driver)
     model = printer["driver_model"] or (names[0] if len(names) == 1 else None)
-    problem = None
-    if not driver["sha256"]:
-        problem = "the server has no checksum for this package; upload it again"
-    elif not names:
-        problem = "the package isn't a .zip containing a Windows printer driver (.inf)"
-    elif model not in names:
+    problem = install_problem(driver)
+    if not problem and model not in names:
         problem = "the package contains several drivers and none is chosen; choose one on the Printers page"
 
     return {
@@ -369,7 +381,7 @@ def free_upload_path(filename: str) -> Path:
 def list_drivers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM drivers ORDER BY id").fetchall()
-        return [{**dict(r), "windows_models": model_names(r)} for r in rows]
+        return [{**dict(r), "windows_models": model_names(r), "problem": install_problem(r)} for r in rows]
 
 
 @app.post("/api/drivers")

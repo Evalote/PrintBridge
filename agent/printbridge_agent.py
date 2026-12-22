@@ -624,9 +624,20 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
     return queue
 
 
+def full_address(address: str) -> str:
+    """Turns a plain "192.168.1.50" or "printer.lan:9100" into a full address.
+    Without a port it becomes IPP, which most network printers understand."""
+    address = address.strip()
+    match = re.fullmatch(r"([A-Za-z0-9._-]+)(?::(\d{1,5}))?", address)
+    if not match:
+        return address
+    host, port = match.groups()
+    return f"ipp://{host}/ipp/print" if port in (None, "631") else f"socket://{host}:{port}"
+
+
 def install_printer(printer: dict, server: str = "", key: str | None = None) -> str | None:
     name = printer["name"]
-    uri = printer.get("printer_uri")
+    uri = full_address(printer.get("printer_uri") or "")
     print(f"\nInstalling: {name}")
 
     if not uri:
