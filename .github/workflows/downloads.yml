@@ -53,13 +53,13 @@ jobs:
       - name: Add a printer with the built programs
         run: |
           $server = (Get-Item dist/printbridge-server-*.exe).FullName
-          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-client-*.exe).FullName
           ./scripts/smoke_downloads.ps1 -Server $server -Agent $agent
       - name: Install a vendor driver with the built programs
         if: matrix.arch == 'x64' # the test driver is for x64 only
         run: |
           $server = (Get-Item dist/printbridge-server-*.exe).FullName
-          $agent = (Get-Item dist/printbridge-agent-*.exe).FullName
+          $agent = (Get-Item dist/printbridge-client-*.exe).FullName
           Copy-Item tests/windows_driver "$env:RUNNER_TEMP/driver" -Recurse
           ./scripts/sign_test_driver.ps1 -Folder "$env:RUNNER_TEMP/driver"
           python scripts/e2e_windows_driver.py "$env:RUNNER_TEMP/driver" $server $agent
@@ -127,7 +127,7 @@ jobs:
             if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
             elif command -v dnf; then dnf install -yq cups
             else zypper -nq install cups cups-client curl; fi >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
-            bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-agent-*'
+            bash /src/scripts/smoke_downloads.sh /src/dist/printbridge-server-* /src/dist/printbridge-client-*'
 
   draft-release:
     if: github.event_name == 'workflow_dispatch' && inputs.release
@@ -154,6 +154,8 @@ jobs:
             echo "::error::Version $version already has a release or a draft. Raise the version, or delete the old draft."; exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Put the license texts in one file
+        run: cd dist && zip -q -m third-party-licenses.zip THIRD-PARTY-LICENSES-*.txt
       - name: Write the checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: actions/attest-build-provenance@v4
@@ -163,5 +165,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/printbridge"
+          {
+            echo "## [⬇ Download the Windows client]($files-client-$VERSION-windows-x64.exe)"
+            echo
+            echo "The client goes on each user's computer and adds their printers."
+            echo
+            echo "**Also for Windows:** [server]($files-server-$VERSION-windows-x64.exe)"
+            echo "**For Linux:** [client]($files-client-$VERSION-linux-x64) · [server]($files-server-$VERSION-linux-x64)"
+            echo
+            cat docs/DOWNLOADS.md
+          } > notes.md
           gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" \
-            --title "PrintBridge $VERSION" --notes-file docs/DOWNLOADS.md
+            --title "PrintBridge $VERSION" --notes-file notes.md

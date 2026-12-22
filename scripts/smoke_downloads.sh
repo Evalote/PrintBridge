@@ -2,7 +2,7 @@
 # Tests the downloadable Linux programs on this distribution, without Python:
 # the server starts and keeps its data, and the agent adds a printer to CUPS.
 # Run as root on a disposable machine or container that has CUPS and curl:
-#     bash scripts/smoke_downloads.sh <server program> <agent program>
+#     bash scripts/smoke_downloads.sh <server program> <client program>
 set -euo pipefail
 SERVER=$(realpath "$1"); AGENT=$(realpath "$2")
 PORT=${PORT:-8897}; BASE=http://127.0.0.1:$PORT; DATA=$(mktemp -d); export HOME=$DATA

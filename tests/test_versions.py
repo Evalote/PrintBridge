@@ -43,3 +43,9 @@ def test_packaged_agent_gives_system_tools_their_own_libraries(monkeypatch, orig
     agent.prepare_packaged_program()
     assert os.environ.get("LD_LIBRARY_PATH") == original
     assert os.environ["SSL_CERT_FILE"] == "unchanged"
+
+
+def test_console_links_to_the_client_download(client):
+    link = 'href="https://github.com/Evalote/PrintBridge/releases"'
+    assert link in client.get("/").text
+    assert link in client.get("/device").text

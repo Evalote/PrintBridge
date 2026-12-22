@@ -1,5 +1,7 @@
 # Making a release
 
+The downloads call the agent the **client**, because that is what people look for.
+
 A release puts ready-to-run programs for Windows and Linux on the
 [Releases page](https://github.com/Evalote/PrintBridge/releases). GitHub builds
 and tests them; you decide when they become public.

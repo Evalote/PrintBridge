@@ -93,8 +93,9 @@
         <div class="card" id="dashboard-help-card">
           <div class="card-header"><h3 id="dashboard-help-title">Getting a device connected</h3></div>
           <p class="hint" style="margin-top:0" id="dashboard-help-text">
-            Open <a href="/device" target="_blank" style="color:var(--accent)">/device</a> on the machine you want
-            to add — it simulates the client agent. It'll ask for a printer's quick code, which you can copy from
+            Open the <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener" style="color:var(--accent)">downloads page</a>
+            on the computer you want to add and get the <strong>PrintBridge client</strong> for Windows or Linux. Run it, then enter
+            this server's address (<code>{{ request.base_url }}</code>) and a printer's quick code, which you can copy from
             the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
           </p>
         </div>
@@ -393,10 +394,11 @@ async function refreshAll() {
     helpText.innerHTML = `You don't have any printers yet. <a href="#" onclick="goAddPrinter();return false" style="color:var(--accent)">Add your first printer</a> to get a pairing code and start connecting devices.`;
   } else {
     helpTitle.textContent = 'Getting a device connected';
-    helpText.innerHTML = `Open <a href="/device" target="_blank" style="color:var(--accent)">/device</a> on the machine you want
-      to add — it simulates the client agent. It'll ask for a printer's quick code, which you can copy from
+    helpText.innerHTML = `Open the <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener" style="color:var(--accent)">downloads page</a>
+      on the computer you want to add and get the <strong>PrintBridge client</strong> for Windows or Linux. Run it, then enter
+      this server's address (<code>${escapeHtml(location.origin)}</code>) and a printer's quick code, which you can copy from
       the <a href="#" onclick="showPage('printers');return false" style="color:var(--accent)">Printers</a> page.
-      Add <code>--watch-jobs</code> to the agent command to also report completed print jobs back here.`;
+      Add <code>--watch-jobs</code> to the client command to also report completed print jobs back here.`;
   }
 
   // Printers page: empty state vs table

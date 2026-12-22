@@ -664,8 +664,8 @@ def ask(parser: argparse.ArgumentParser, option: str, question: str) -> str:
 
 
 def run():
-    parser = argparse.ArgumentParser(description="PrintBridge client agent")
-    parser.add_argument("--version", action="version", version=f"PrintBridge agent {__version__}")
+    parser = argparse.ArgumentParser(description="PrintBridge client: adds printers to this computer")
+    parser.add_argument("--version", action="version", version=f"PrintBridge client {__version__}")
     parser.add_argument("--server", help="PrintBridge server URL, e.g. http://192.168.1.10:8000")
     parser.add_argument("--code", help="6-character quick code from the admin console")
     parser.add_argument("--device-name", default=socket_module.gethostname(), help="Name to register this device as")
