@@ -45,7 +45,7 @@ WantedBy=multi-user.target
 UNIT
 }
 unit pb-ipp-printer "virtual IPP printer" \
-  "/usr/bin/ippeveprinter -2 -k -p 8631 -d $OUT/ipp \"PrintBridge Virtual Printer\""
+  "/usr/sbin/ippeveprinter -2 -k -f application/pdf,image/jpeg,image/pwg-raster -p 8631 -d $OUT/ipp \"PrintBridge Virtual Printer\""
 unit pb-raw-printer "virtual raw printer" \
   "/usr/bin/socat -u TCP-LISTEN:9100,reuseaddr,fork EXEC:/usr/local/bin/pb-save-raw-job"
 unit pb-output "printed files in the browser" \
@@ -87,6 +87,12 @@ if PRINTERS=$(curl -fs http://127.0.0.1:8000/api/printers); then
 else
   echo "A login is set up, so the printers were left as they are."
 fi
+
+# Only report ready when the virtual printers really answer.
+ipp_ready() { ipptool -q ipp://127.0.0.1:8631/ipp/print get-printer-attributes.test >/dev/null 2>&1; }
+for _ in $(seq 30); do ipp_ready && break; sleep 1; done
+ipp_ready || { echo "The virtual IPP printer did not start: journalctl -u pb-ipp-printer" >&2; exit 1; }
+systemctl is-active --quiet pb-raw-printer pb-output
 
 date > "$OUT/ready.txt"
 echo "PrintBridge: http://$IP:8000   Printed output: http://$IP:8088"

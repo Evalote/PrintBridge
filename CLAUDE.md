@@ -8,7 +8,7 @@ Explain commands for newcomers, prefer one-word entry points
 
 ## Commands
 - `make setup` — venv + deps · `make test` — full suite (~10 s, offline) · `make run` — dev server :8000
-- `make e2e-cups` — real agent → real CUPS (needs cups; **never run yet**, see docs/TESTING.md)
+- `make e2e-cups` — real agent → real CUPS (needs cups; runs on the test VM, see docs/TEST_VM.md)
 - Tests must stay green before any commit. Add a regression test with every bug fix.
 
 ## Layout
@@ -39,4 +39,4 @@ Explain commands for newcomers, prefer one-word entry points
 - Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
 
 ## More
-`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test + VM workflow) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`
+`docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`
