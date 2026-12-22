@@ -185,8 +185,6 @@ the assignment is only a record for now.
 - Google and Microsoft sign-in have only been tested against a local fake
   provider. See [`SSO_SETUP.md`](SSO_SETUP.md).
 - A printer's status always reads "online". The server doesn't check it.
-- The console loads its icons from a public CDN, so they're missing on
-  networks without internet access.
 - Storage is SQLite and local files, on one server.
 
 ## Development

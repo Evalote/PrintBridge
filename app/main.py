@@ -6,7 +6,7 @@ import secrets
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form, Request, Depends
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -38,6 +38,11 @@ app.add_middleware(SessionMiddleware, secret_key=session_secret)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["app_version"] = __version__
+# Added to the address of each static file, so that after an update browsers
+# fetch the new styles instead of mixing old ones with the new page.
+templates.env.globals["static_version"] = hashlib.sha256(
+    b"".join(p.read_bytes() for p in sorted((BASE_DIR / "static").iterdir()) if p.is_file())
+).hexdigest()[:10]
 
 UPLOAD_DIR = db.DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -595,6 +600,20 @@ def list_print_jobs(limit: int = 50, _user: dict = Depends(require_login)):
                ORDER BY j.completed_at DESC
                LIMIT ?""",
             (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+@app.get("/api/print-jobs/history")
+def print_jobs_history(days: int = Query(30, ge=1, le=366), _user: dict = Depends(require_login)):
+    """How many jobs finished in each quarter of an hour. The browser adds
+    these up into hours or days, because only it knows the viewer's time zone."""
+    with db.get_db() as conn:
+        rows = conn.execute(
+            """SELECT CAST(completed_at / 900 AS INTEGER) * 900 AS start, COUNT(*) AS jobs
+               FROM print_jobs WHERE completed_at >= ?
+               GROUP BY start ORDER BY start""",
+            (time.time() - days * 86400,),
         ).fetchall()
         return [dict(r) for r in rows]
 

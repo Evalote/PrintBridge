@@ -1,0 +1,55 @@
+{% macro head(title) %}
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PrintBridge — {{ title }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v={{ static_version }}">
+  <script src="/static/theme.js?v={{ static_version }}"></script>
+  <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+{% endmacro %}
+
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v={{ static_version }}#{{ name }}"/></svg>{% endmacro %}
+
+{% macro brand() %}<div class="brand"><img src="/static/logo.svg?v={{ static_version }}" alt=""><span>Print<span>Bridge</span></span></div>{% endmacro %}
+
+{% macro connect_steps() %}
+<ol class="steps">
+  <li><strong>Download PrintBridge</strong>
+    On the computer that needs a printer, get the Windows app or the Linux client from the
+    <a href="https://github.com/Evalote/PrintBridge/releases" target="_blank" rel="noopener">downloads page</a>.</li>
+  <li><strong>Run it and enter this server's address</strong>
+    <div class="copy-row mono"><span class="server-address">{{ request.base_url }}</span>
+      <button onclick="copyServerAddress(this)" title="Copy the address">{{ icon('copy') }}</button></div></li>
+  <li><strong>Enter a printer's quick code</strong>
+    Copy it from the <a href="#printers">Printers</a> page. The Windows app asks people to sign in first;
+    create their accounts under <a href="#users">Users</a>.</li>
+</ol>
+<p class="hint" style="margin-top:0">To count print jobs here too, use the command line client with <code>--watch-jobs</code> and leave it running.</p>
+{% endmacro %}
+
+{% macro sso_page(id, name, brand_icon, configured, setup) %}
+<section class="page-section" id="page-{{ id }}">
+  <div class="page-header"><div><h1>{{ name }}</h1><p class="sub">Let people sign in to this console with their {{ name }} account</p></div></div>
+  <div class="split">
+    <div class="card flush">
+      <div class="card-header"><h3>People who signed in this way</h3></div>
+      <div class="table-wrap">
+      <table id="{{ id }}-users-table">
+        <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h3>{{ icon(brand_icon) }} Sign-in status</h3>
+        {% if configured %}<span class="badge online"><span class="dot"></span>Configured</span>
+        {% else %}<span class="badge">Not configured</span>{% endif %}
+      </div>
+      {% if configured %}
+      <p class="hint" style="margin-top:0">People can use it from the <a href="/login">login page</a>.</p>
+      {% else %}
+      <p class="hint" style="margin-top:0">{{ setup }}</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endmacro %}
