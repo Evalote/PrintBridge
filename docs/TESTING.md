@@ -1,18 +1,19 @@
 # Test & iterate workflow
 
 ## Loop (everyday)
-`make test` → edit → `make test` → `/ship` (commit, push, Action builds image, update TrueNAS).
+`make test` → edit → `make test` → push a branch → `pb-update <branch>` on the test VM → pull request.
 Layers, fastest first:
 1. **Unit/API** — `make test`, offline, ~10 s. Fake OIDC provider covers SSO without Google/Microsoft.
-2. **Browser** — Playwright MCP: `/ui-check` slash command drives the real admin UI.
-3. **Real CUPS** — `make e2e-cups` (Linux/VM/CI): agent → server → `lpadmin` queue.
-4. **Windows** — GitHub Actions `windows-latest` job (PowerShell path). Last resort: the owner's PC with `python agent\printbridge_agent.py --server http://<truenas-ip>:8000 --code CODE` in an Administrator prompt.
-5. **Staging on TrueNAS** — run a second Custom App `printbridge-staging` (port 8001, its own dataset) pulling `:sha-<commit>` before touching production data.
+2. **Real CUPS** — `make e2e-cups` on the test VM or another Linux machine: the real agent installs a virtual IPP printer, prints a page and reports the job.
+3. **Test VM** — [`TEST_VM.md`](TEST_VM.md): the Docker build of any branch, plus virtual printers other computers can print to.
+4. **Windows** — a Windows PC against the test VM, in an Administrator prompt: `python agent\printbridge_agent.py --server http://<vm-ip>:8000 --code CODE`.
 
-## Do you need a new VM?
-- **Linux client VM — yes, cheap and worth it.** `vm/cloud-init.yaml` (Multipass) gives a disposable box with CUPS to run layer 3 locally; delete it after. (On TrueNAS you can also create a VM under Virtualization.)
-- **Windows VM — optional.** CI's Windows runner covers most of it; a local Windows VM/Sandbox only helps for printer *driver* experiments. Windows Sandbox is built into Pro/Enterprise.
-- Don't test on the production TrueNAS volume; back up the `/data` dataset (snapshot) before upgrades.
+Merging to `main` publishes the `:latest` Docker image, so test the branch on the VM first.
+Every published image is also tagged with its full commit hash.
+Before upgrading a server people rely on, back up its `/data` volume.
+
+## Do you need a Windows VM?
+Not to begin with; any Windows PC on the same network will do. A Windows VM or Windows Sandbox (Pro/Enterprise) helps for printer *driver* experiments you want to throw away.
 
 ## Not yet proven
-`scripts/e2e_cups.sh`, the `e2e-cups` and `agent-windows` CI jobs, and the VM file were written without CUPS/Windows/Multipass available. Expect to debug them once.
+The Windows agent has no automated test, and no CI workflow runs the tests yet.

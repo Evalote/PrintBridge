@@ -11,7 +11,7 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 3. Client agent: Linux/macOS via CUPS (driverless IPP Everywhere → raw fallback); Windows via PowerShell + "Microsoft IPP Class Driver". **Confirmed working on a Windows PC incl. test page.**
 4. Drivers: upload, version detection (PPD header → PE resource → filename; manual wins), zip extraction + installer selection, assign driver to printer. Uploading does **not** install OEM drivers on clients.
 5. Admin polish: edit/delete printers, zero-printer onboarding, real print-job tracking + dashboard stats.
-6. Deployment: Dockerfile → GitHub Actions → GHCR → TrueNAS SCALE 25.10.6 Custom App (port 8000, host-path volume at `/data`). **Confirmed running; agent on desktop → TrueNAS works.**
+6. Deployment: Dockerfile → GitHub Actions → GHCR → TrueNAS SCALE 25.10.6 Custom App (port 8000, host-path volume at `/data`). **Confirmed then; agent on desktop → TrueNAS worked.** That TrueNAS box was retired in December 2026; testing moved to the VM in `docs/TEST_VM.md`.
 7. SSO (authlib OIDC, env-var configured), local accounts (bcrypt), separate Google/Microsoft/Users tabs, admin/user roles.
 8. Automated pytest suite + fake OIDC provider, VM/E2E scaffolding, and the fixes below. The only GitHub Actions workflow publishes the Docker image; tests don't run in CI yet.
 

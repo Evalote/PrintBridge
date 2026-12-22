@@ -65,7 +65,8 @@ works from any other device on the same network, unless a firewall blocks port
 
 **Docker:** `docker compose up -d --build` builds the image and keeps the
 database and uploads in `./data`. See [`TRUENAS.md`](TRUENAS.md) for running
-it on TrueNAS SCALE.
+it on TrueNAS SCALE, or [`docs/TEST_VM.md`](docs/TEST_VM.md) for a ready-made
+Proxmox test VM with virtual printers.
 
 ## Turn on sign-in first
 
