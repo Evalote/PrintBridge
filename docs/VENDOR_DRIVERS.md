@@ -18,6 +18,10 @@ Lines marked **GUESS** have not been checked against real equipment.
    "basic", "INF" or "IT administrator" download. Zip the folder that has the `.inf` file.
 2. Upload the zip on **Drivers**. "Installs on" should say **Windows**.
 3. On **Printers**, assign it. If the package holds several drivers, choose one.
+
+To remove an upload, use the bin button on **Drivers**. Its files are deleted from the server, and
+printers that used it have no driver assigned. Computers that already installed it keep it.
+
 4. Run the agent as usual, from an **Administrator** window.
 
 ## How each platform works

@@ -242,3 +242,21 @@ def test_chosen_colors_are_remembered(client, live_url, browser_page):
     page.click("#theme-button")
     page.reload()
     assert {before, page.evaluate("document.documentElement.dataset.theme")} == {"light", "dark"}
+
+
+def test_delete_driver_button(client, live_url, browser_page):
+    printer_with_several_drivers(client)
+    client.post("/api/drivers", data={"vendor": "Brother"}, files={"file": ("gdi.7z", b"x")})
+    page = browser_page
+    prompts = []
+    page.on("dialog", lambda d: (prompts.append(d.message), d.accept()))
+    page.goto(f"{live_url}/#drivers")
+    rows = page.locator("#drivers-table tbody tr")
+    page.wait_for_selector("#drivers-table button")
+    assert page.evaluate("(t => t.scrollWidth <= t.parentElement.clientWidth)(document.getElementById('drivers-table'))")
+    for filename, warning in (("gdi.7z", "No printer uses it"), ("gdi.zip", "Upstairs Printer")):
+        with page.expect_response("**/api/drivers/*"):
+            rows.filter(has_text=filename).locator("button[title=Delete]").click()
+        page.wait_for_function("name => !document.getElementById('drivers-table').innerText.includes(name)", arg=filename)
+        assert warning in prompts[-1]
+    assert client.get("/api/printers").json()[0]["driver_id"] is None
