@@ -4,7 +4,7 @@
 `make test` → edit → `make test` → `/ship` (commit, push, Action builds image, update TrueNAS).
 Layers, fastest first:
 1. **Unit/API** — `make test`, offline, ~10 s. Fake OIDC provider covers SSO without Google/Microsoft.
-2. **Browser** — Playwright MCP: `/ui-check` slash command drives the real admin UI.
+2. **Browser** — `tests/test_admin_ui.py` checks in Chromium that crafted names can't run script; it is skipped unless you run `pip install playwright && playwright install chromium` in the venv (or set `CHROMIUM_PATH`). Also Playwright MCP: `/ui-check` slash command drives the real admin UI.
 3. **Real CUPS** — `make e2e-cups` (Linux/VM/CI): agent → server → `lpadmin` queue.
 4. **Windows** — GitHub Actions `windows-latest` job (PowerShell path). Last resort: the owner's PC with `python agent\printbridge_agent.py --server http://<truenas-ip>:8000 --code CODE` in an Administrator prompt.
 5. **Staging on TrueNAS** — run a second Custom App `printbridge-staging` (port 8001, its own dataset) pulling `:sha-<commit>` before touching production data.

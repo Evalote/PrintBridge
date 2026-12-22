@@ -141,6 +141,11 @@ yet), but it's real state stored server-side, not cosmetic.
   `agent/README.md` for what real OEM installation would involve.
 - Codes are permanent and reusable by design (easy to onboard a team), but that also
   means anyone who has the code can pair indefinitely until it's regenerated.
+- Wrong guesses are limited over any 5 minutes: 10 passwords per account from
+  one address, 50 sign-ins per address, and 30 quick codes per address. Good
+  sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
+  with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
+  the proxy's address and its limits.
 - SQLite + local file storage only; not meant for multi-user/production use yet.
 - No tests yet — this is for manual click-through and bug-finding.
 

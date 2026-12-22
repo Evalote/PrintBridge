@@ -9,7 +9,7 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.main"]
+APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):

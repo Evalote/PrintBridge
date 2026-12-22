@@ -1,5 +1,5 @@
 import sqlite3
-import random
+import secrets
 import string
 import time
 import os
@@ -123,4 +123,4 @@ def init_db():
 
 def generate_code(length: int = 6) -> str:
     alphabet = "0123456789ACDEFGHJKMNPQRTUVWXY"  # no ambiguous chars (0/O, 1/I, etc)
-    return "".join(random.choice(alphabet) for _ in range(length))
+    return "".join(secrets.choice(alphabet) for _ in range(length))

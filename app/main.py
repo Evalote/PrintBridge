@@ -14,6 +14,7 @@ from authlib.integrations.base_client.errors import OAuthError
 from . import database as db
 from . import driver_inspect
 from . import auth
+from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
 
@@ -31,6 +32,28 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 UPLOAD_DIR = db.DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
+
+
+# How many wrong guesses are allowed in 5 minutes. The per-address login limit
+# is looser because an office can share one address, and it stops one machine
+# from trying a common password against many accounts.
+login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
+login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
+pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
+
+
+def client_address(request: Request) -> str:
+    return rate_limit.client_key(request.client.host if request.client else None)
+
+
+def refuse_if_limited(wait: int):
+    if wait:
+        minutes = -(-wait // 60)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+            headers={"Retry-After": str(wait)},
+        )
 
 
 @app.on_event("startup")
@@ -301,13 +324,16 @@ async def upload_driver(
 # that's the point of a permanent code shared across a team.
 
 @app.post("/api/pair")
-def pair_device(payload: PairRequest):
+def pair_device(payload: PairRequest, request: Request):
+    address = client_address(request)
+    refuse_if_limited(pair_limiter.start(address))
     with db.get_db() as conn:
         printer = conn.execute(
             "SELECT * FROM printers WHERE quick_code = ?", (payload.code.strip().upper(),)
         ).fetchone()
         if not printer:
             raise HTTPException(status_code=404, detail="Invalid code")
+        pair_limiter.succeeded(address)
 
         cur = conn.execute(
             "INSERT INTO devices (name, os, paired_at) VALUES (?, ?, ?)",
@@ -491,9 +517,18 @@ def auth_logout(request: Request):
 
 @app.post("/auth/login/local")
 def auth_login_local(payload: LocalLoginRequest, request: Request):
+    address = client_address(request)
+    # Counted per account *and* address, so someone guessing from elsewhere
+    # can't lock the real owner out. Real emails fit in 320 characters.
+    account = (address, payload.email.strip().lower()[:320])
+    refuse_if_limited(login_address_limiter.start(address))
+    refuse_if_limited(login_account_limiter.start(account))
+
     user = auth.verify_local_login(payload.email, payload.password)
     if not user:
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    login_address_limiter.succeeded(address)
+    login_account_limiter.succeeded(account, forget_failures=True)
 
     request.session["user"] = {
         "id": user["id"],
