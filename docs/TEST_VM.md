@@ -23,8 +23,9 @@ bash proxmox-create.sh
 ```
 
 The script creates one new VM (2 cores, 4 GB memory, 24 GB disk, DHCP on
-`vmbr0`), prints a console password once, and waits until PrintBridge answers.
-It needs internet access and about 1 GB of free space in `/var/tmp`.
+`vmbr0`), prints a console password, and waits until PrintBridge answers.
+The output, password included, is also saved in
+`/root/printbridge-test-<vmid>.log`. It needs internet access and about 1 GB of free space in `/var/tmp`.
 
 Change the defaults by putting settings in front of `bash`:
 
@@ -38,6 +39,10 @@ Change the defaults by putting settings in front of `bash`:
 | `ISO_STORAGE` | `local` | Storage that accepts ISO images |
 
 Example: `REF=my-branch STORAGE=local-zfs bash proxmox-create.sh`
+
+If the VM's console says `Nothing to boot` or `No more network devices`, the VM
+has no disk. Check with `qm config <vmid>`: there must be a `scsi0:` line. Remove
+that VM with `qm destroy <vmid> --purge` and run the script again.
 
 ## Create it somewhere else
 
