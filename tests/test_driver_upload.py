@@ -140,7 +140,7 @@ def test_a_hanging_or_hostile_unpacker(client, monkeypatch, tmp_path):
 
     def run(script):
         program.write_text(f"#!/bin/sh\n{script}\n")
-        program.chmod(0o755)
+        program.chmod(0o700)  # as in the downloadable server, which unpacks itself for one user
         return refusal(client, ("gdi.7z", SEVEN_Z))
 
     assert "links" in run("ln -s /etc/passwd pbtest.inf")
@@ -149,6 +149,8 @@ def test_a_hanging_or_hostile_unpacker(client, monkeypatch, tmp_path):
     assert not (tmp_path / "root").exists()
     if (tmp_path / "env").exists():  # it can't even write there when the server is root
         assert "secret" not in (tmp_path / "env").read_text()
+    if sys.platform == "linux":
+        assert "doesn't start" in run("exit 126")
     monkeypatch.setattr(driver_upload, "MAX_SECONDS", 0)
     assert "too long" in run("sleep 60")
 

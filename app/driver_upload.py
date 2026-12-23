@@ -170,7 +170,8 @@ def _unpack(archive: Path, target: Path, formats: list[str], name: str):
     program = SEVEN_ZIP
     if os.name == "posix":
         # The user without rights may not be able to reach the server's own folder.
-        program = shutil.copy2(SEVEN_ZIP, archive.parent / "7zz")
+        program = shutil.copy(SEVEN_ZIP, archive.parent / "7zz")
+        os.chmod(program, 0o755)
     for kind in formats:
         shutil.rmtree(target, ignore_errors=True)
         target.mkdir()
@@ -196,6 +197,9 @@ def _unpack(archive: Path, target: Path, formats: list[str], name: str):
             _stop(process)
         if process.returncode in (0, 1):  # 1 means it worked, with a warning
             return
+        if sys.platform == "linux" and process.returncode in (126, 127):  # the shell's codes for this
+            log.error("7-Zip doesn't start: %s", error.strip())
+            raise UploadRefused("7-Zip doesn't start on this server, so it only takes a .zip or a folder.")
         log.info("7-Zip can't open %r as %s: %s", name, kind, error.strip()[-300:])
         if "password" in error.lower():
             raise UploadRefused("The file is locked with a password. Unpack it yourself and drop the folder here.")
