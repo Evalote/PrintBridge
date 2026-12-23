@@ -14,7 +14,7 @@ def office(secured, monkeypatch):
     monkeypatch.setenv("PRINTBRIDGE_PUBLIC_URL", "http://printers.example.com")
     client.emails = []
     client.alerts = client.main.printer_status.printer_alerts
-    monkeypatch.setattr(client.alerts.mailer, "send", lambda to, subject, body: client.emails.append((to, subject, body)))
+    monkeypatch.setattr(client.alerts.mailer, "send", lambda to, subject, email: client.emails.append((to, subject, email.plain())))
     for name in ("Front Desk", "Lab"):
         client.post("/api/printers", json={"name": name, "location": "Floor 2", "printer_uri": "socket://127.0.0.1:1"})
     went_offline(client, minutes=10)
@@ -36,7 +36,7 @@ def test_one_email_to_admins_about_all_printers(office):
     [(to, subject, body)] = office.emails
     assert to == ["admin@example.com"]  # not bob, who is a regular user
     assert subject == "2 printers are offline"
-    assert "- Front Desk (Floor 2)" in body and "- Lab (Floor 2)" in body
+    assert "- Front Desk: Offline\n  Location: Floor 2" in body and "- Lab: Offline" in body
     assert "http://printers.example.com/#printers" in body
 
     office.alerts.send_due()
@@ -97,7 +97,7 @@ def test_alerts_can_be_turned_off(office):
 def test_failed_email_is_sent_later(office, monkeypatch):
     attempts = []
 
-    def fail(to, subject, body):
+    def fail(to, subject, email):
         attempts.append(to)
         raise office.alerts.mailer.MailError("the mail server didn't answer")
 

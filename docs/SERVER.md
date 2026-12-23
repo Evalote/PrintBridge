@@ -91,6 +91,10 @@ there is no second email until the printer has been back online. This needs the
 4. Under **Organization**, fill in this server's address, as other computers
    open it. Reset links start with it, and are off without it.
 
+Every email shows the name and logo from **Organization**, or PrintBridge's own
+without them. A square logo has the name next to it. A wide one, at least twice
+as wide as high, stands alone, because it usually contains the name.
+
 The mail password is kept in the file `mail_password` in the data folder, which
 only the server's own user can read (on Windows, the folder's permissions decide). It isn't encrypted, because the server has
 to be able to use it, so keep copies of the data folder private. The console

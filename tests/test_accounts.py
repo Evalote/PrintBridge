@@ -28,7 +28,7 @@ def office(make_client, monkeypatch):
                  {"username": "carol", "password": "carolpass1"}):
         assert c.post("/api/users", json=body).status_code == 200
     c.sent = []
-    monkeypatch.setattr(c.main.mailer, "send", lambda to, subject, body: c.sent.append((to, subject, body)))
+    monkeypatch.setattr(c.main.mailer, "send", lambda to, subject, email: c.sent.append((to, subject, email.plain())))
     return c
 
 

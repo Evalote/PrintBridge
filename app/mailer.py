@@ -10,15 +10,19 @@ can read. So it isn't in the database, and a copy of the database doesn't give
 it away. It is only ever sent to the mail server it was entered for.
 """
 
-import html
 import os
 import re
 import smtplib
 import ssl
+import struct
+from dataclasses import dataclass, field
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
+from pathlib import Path
 from urllib.parse import urlsplit
+
+from jinja2 import Environment, FileSystemLoader
 
 from . import database as db
 from . import settings
@@ -26,6 +30,13 @@ from . import settings
 TIMEOUT = 15
 DEFAULT_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 PASSWORD_FILE = db.DATA_DIR / "mail_password"
+LOGO_ID = "logo@printbridge"
+# static/logo.svg as a PNG, because mail programs don't show SVG. For servers without a name or logo of their own.
+DEFAULT_LOGO = Path(__file__).parent / "static" / "email-logo.png"
+WIDE_LOGO = 2  # at least this many times as wide as high
+
+# Names of printers and organizations are free text: autoescape keeps them out of the HTML.
+_templates = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True)
 
 
 class MailError(Exception):
@@ -193,30 +204,79 @@ def _explain(error: Exception) -> str:
     return f"{error}" or type(error).__name__
 
 
-def compose(to: str, subject: str, body: str, sender: str, organization: str, logo: bytes | None) -> EmailMessage:
+@dataclass
+class Item:
+    """Something an email is about, such as a printer, with a red badge."""
+    title: str
+    badge: str
+    details: list[tuple[str, str]]
+
+
+@dataclass
+class Email:
+    """What an email says. Each one goes out as plain text and as a page
+    (templates/email.html), so they all look alike."""
+    heading: str
+    text: str
+    items: list[Item] = field(default_factory=list)
+    button: tuple[str, str] | None = None  # what it says, and the address it opens
+    note: str = ""
+    show_link: bool = False  # also show the button's address, for when the button doesn't work
+
+    def plain(self) -> str:
+        parts = [self.text]
+        for item in self.items:
+            parts.append("\n".join([f"- {item.title}: {item.badge}"] + [f"  {label}: {value}" for label, value in item.details]))
+        if self.button:
+            parts.append(f"{self.button[0]}:\n{self.button[1]}")
+        if self.note:
+            parts.append(self.note)
+        return "\n\n".join(parts) + "\n"
+
+
+def _logo_layout(png: bytes) -> dict:
+    """How large to show a logo. Outlook ignores CSS sizes, so it needs exact ones."""
+    # A PNG starts with its size. Anything unreadable or odd is shown as a square.
+    width, height = struct.unpack(">II", png[16:24]) if len(png) >= 24 else (1, 1)
+    shape = width / height if width and height else 1
+    if shape >= WIDE_LOGO:
+        scale = min(1, 220 / (44 * shape))
+        return {"width": round(44 * shape * scale), "height": max(1, round(44 * scale)), "radius": 0, "wide": True}
+    return {"width": max(1, round(56 * shape)), "height": 56, "radius": 10, "wide": False}
+
+
+def compose(to: str, subject: str, email: Email, sender: str, organization: str, logo: bytes | None) -> EmailMessage:
     name, address = parseaddr(sender)
+    brand = organization or "PrintBridge"
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = Address(organization, addr_spec=address) if organization and not name else sender
+    message["From"] = sender if name else Address(brand, addr_spec=address)
     message["To"] = to
     message["Date"] = formatdate()
     message["Message-ID"] = make_msgid(domain=address.rpartition("@")[2] or None)
     message["Auto-Submitted"] = "auto-generated"
-    if organization:
-        body += f"\n{organization}\n"
-    message.set_content(body)
+    footer = f"{organization} · Sent by PrintBridge" if organization else "Sent by PrintBridge"
+    message.set_content(f"{email.plain()}\n{footer}\n")
+
+    layout = None
+    show_name = True
     if logo:
-        text = re.sub(r"https?://\S+", r'<a href="\g<0>">\g<0></a>', html.escape(body)).replace("\n", "<br>\n")
-        message.add_alternative(
-            '<div style="font-family:sans-serif;font-size:14px;line-height:1.5">'
-            f'<p><img src="cid:logo@printbridge" alt="{html.escape(organization)}" height="56"></p>{text}</div>',
-            subtype="html")
-        message.get_payload()[1].add_related(logo, "image", "png", cid="<logo@printbridge>")
+        layout = _logo_layout(logo)
+        # A wide logo nearly always contains the name already.
+        show_name = bool(organization) and not layout["wide"]
+    elif not organization:
+        logo, layout = DEFAULT_LOGO.read_bytes(), {"width": 63, "height": 28, "radius": 0}
+    page = _templates.get_template("email.html").render(
+        subject=subject, email=email, brand=brand, footer=footer, show_name=show_name,
+        logo=layout and {**layout, "cid": LOGO_ID})
+    message.add_alternative(page, subtype="html")
+    if logo:
+        message.get_payload()[1].add_related(logo, "image", "png", cid=f"<{LOGO_ID}>")
     return message
 
 
-def send(to: list[str], subject: str, body: str):
-    """Send a plain text email to each address separately, so they don't see each
+def send(to: list[str], subject: str, email: Email):
+    """Send an email to each address separately, so they don't see each
     other. Waits until the mail server has taken them, and works outside a web
     request. Raises MailError if any of them failed, after trying the others."""
     if not is_configured():
@@ -229,7 +289,7 @@ def send(to: list[str], subject: str, body: str):
         with _connect() as smtp:
             for address in to:
                 try:
-                    smtp.send_message(compose(address, subject, body, sender, organization, logo))
+                    smtp.send_message(compose(address, subject, email, sender, organization, logo))
                 except (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused, ValueError) as e:
                     failed[address] = _explain(e)
                     smtp.rset()
