@@ -31,7 +31,10 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: python scripts/get_7zip.py
-      - run: python -m pytest -q
+      # A test that hangs shows where, and the step ends before the job does: a
+      # job that runs out of time keeps no log.
+      - run: python -m pytest -v -o faulthandler_timeout=60
+        timeout-minutes: 7
 
   driver-install:
     runs-on: windows-latest
