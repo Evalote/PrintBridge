@@ -12,7 +12,7 @@ from app import driver_package, driver_upload
 
 HERE = Path(__file__).resolve().parent
 SEVEN_Z = (HERE / "packages" / "driver.7z").read_bytes()  # tests/windows_driver, in a folder "drv"
-INF = (HERE / "windows_driver" / "pbtest.inf").read_bytes()
+INF = (HERE / "windows_driver" / "pbtest.inf").read_bytes().replace(b"\r\n", b"\n")  # Git on Windows adds \r
 NAME = "PrintBridge Test Driver"
 MODELS = [f"{NAME} (One)", f"{NAME} (Two)"]
 

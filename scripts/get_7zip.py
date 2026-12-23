@@ -57,7 +57,8 @@ def main():
         (FOLDER / "7zz").chmod(0o755)
     else:
         # The Windows version comes as an installer, which 7zr can open like an archive.
-        with tempfile.TemporaryDirectory() as temp:
+        # A virus scanner can still hold 7zr.exe afterwards, so it may not be removable yet.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             (Path(temp) / "7zr.exe").write_bytes(download("7zr.exe"))
             (Path(temp) / "setup.exe").write_bytes(download(f"{arch}.exe"))
             subprocess.run([str(Path(temp) / "7zr.exe"), "e", "-y", f"-o{FOLDER}", str(Path(temp) / "setup.exe"),
