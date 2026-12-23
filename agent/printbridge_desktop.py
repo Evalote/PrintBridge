@@ -19,12 +19,15 @@ import webbrowser
 from pathlib import Path
 
 import desktop_client as client
+import job_reports
 import printbridge_agent as agent
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--add-printer"]:
     # The administrator copy shows no window, so don't load any of that.
     client.run_as_helper(*sys.argv[2:6])
     sys.exit()
+if __name__ == "__main__" and sys.argv[1:2] in (["--report-jobs"], ["--set-up-job-reports"]):
+    sys.exit(job_reports.run(sys.argv[1]))
 
 import customtkinter as ctk  # noqa: E402
 from PIL import Image  # noqa: E402

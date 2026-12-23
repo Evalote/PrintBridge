@@ -26,10 +26,32 @@ python agent/printbridge_desktop.py
   rights: it starts a second copy for this step, and Windows asks for permission.
   If the driver's publisher needs approval, a box asks about it.
 
-The app doesn't report print jobs and never removes printers or drivers. Signing
+The app never removes printers or drivers. Signing
 in protects the app, not the pairing: anyone with a quick code can still use the
 command line client, which needs no account. On Linux it adds printers with your
 own rights, so you need to be in the `lpadmin` group. It is untested on macOS.
+
+### Print jobs on Windows
+
+Adding a printer with the installed app also turns on Windows' print log and
+creates a scheduled task, "PrintBridge print jobs". Every 5 minutes it tells the
+server about finished jobs, whether the app is open or not.
+
+- **What is sent:** the printer, the time, the number of pages and the document's
+  name. Windows usually logs only "Print Document" as the name, unless the policy
+  "Allow job name in event logs" is on.
+- **What isn't:** the document itself, and jobs on printers that weren't added
+  with PrintBridge.
+- If the server can't be reached, jobs are reported later, as long as Windows'
+  log still has them.
+- The server has to be as new as the app. Updating the app also starts the
+  reports for printers that are already there.
+- If an admin revoked the computer, remove the printer in Windows and add it
+  again to resume the reports.
+- Uninstalling the app removes the task. The print log stays on. To turn it off:
+  `wevtutil sl Microsoft-Windows-PrintService/Operational /e:false`
+
+On Linux the app doesn't report jobs; use the command line client's `--watch-jobs`.
 
 ## How installation actually works
 
@@ -91,8 +113,8 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
   completed print jobs to the server, until you press Ctrl+C
 - `--interval` — optional; seconds between job checks (default 30)
 
-Reporting jobs on Windows needs the print log turned on,
-once, from an Administrator terminal:
+Reporting jobs with this command on Windows needs the print log turned on,
+once, from an Administrator terminal (the desktop app does this itself):
 
 ```
 wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
@@ -151,6 +173,5 @@ copy the key, so use HTTPS where you can.
 - Job reports don't include the page count on Linux and macOS.
 - On Linux and macOS, a job canceled before it started printing is still counted.
 - The key file's permissions on Windows haven't been tested on a real machine.
-- This is a script you run manually, not a background service. A real
-  product would install this as a persistent agent that runs automatically
-  and stays in sync — that's a good "next" after this.
+- The command line client is a program you run yourself, not a background service.
+  Only the Windows app reports jobs in the background.

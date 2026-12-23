@@ -24,7 +24,7 @@ their computer. They don't have to look up network addresses or hunt for drivers
 - **Manage everything in one place.** Printers, drivers, computers and people are all in a web page.
 - **Install the maker's driver on Windows.** Upload it once, and each computer gets it with the printer.
 - **Stay in control.** Admins can change things, and other people can only look. You can replace a code or cut off a computer at any time.
-- **See what gets printed.** Computers can report their print jobs to the dashboard, with [one extra step](agent/README.md#usage).
+- **See what gets printed.** Computers with the Windows app report their print jobs to the dashboard. On Linux and Mac it takes [one extra step](agent/README.md#usage).
 
 ## How it works
 
@@ -81,7 +81,7 @@ To keep the server running all the time, [use Docker](docs/SERVER.md#docker).
   anything beyond a test.
 - **Treat quick codes like a door code.** Anyone who has one and can reach the
   server can add that printer, until you replace the code.
-- **The Windows app doesn't report print jobs.** The [command line client](agent/README.md) does.
+- **Print jobs are reported from Windows computers with the app, even while it is closed.** Only for printers added with PrintBridge. [What is sent](agent/README.md#print-jobs-on-windows)
 
 ## Help and more
 

@@ -17,12 +17,12 @@ Explain commands for newcomers, prefer one-word entry points
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `_settings.html` and `static/settings.js` the System settings page, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
-- `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers
+- `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers · `agent/job_reports.py` reports print jobs from a Windows scheduled task
 - `tests/` pytest suite · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
 - `/api/pair`, `/api/client/info`, `/device`, `/login`, `/forgot-password`, `/reset-password`, `/branding/logo.png`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
-- `POST /api/print-jobs` and `GET /api/agent/drivers/{id}` need the computer's own key (`require_device`). `/api/pair` gives it out once and only its hash is stored: never return `key_hash`, and use `require_device` for any other agent route.
+- `POST /api/print-jobs`, `GET /api/agent/printers` and `GET /api/agent/drivers/{id}` need the computer's own key (`require_device`). `/api/pair` gives it out once and only its hash is stored: never return `key_hash`, and use `require_device` for any other agent route.
 - Login is enforced only once an auth method exists (a sign-in add-on OR ≥1 user row of any provider OR leftover SSO env vars from 0.1.0); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin, or the last one who can still sign in (`check_admin_remains`). `serve.py --set-admin` is the way back in.
 - Local accounts sign in with a username or an email; `users.email` and `users.username` can both be NULL (not at once). Usernames never contain `@`. A session holds the account's `session_stamp`, which `store_password` changes, so a new password signs everyone else out.
 - Links in emails start with `mailer.public_url()` (`PRINTBRIDGE_PUBLIC_URL` or the console setting), never with the address in the request (it can be forged). While it's empty, an admin's browser saves the address it has open (`setDefaultAddress` in `settings.js`), except localhost. The answer to a reset request must not show whether the account exists.
@@ -31,7 +31,7 @@ Explain commands for newcomers, prefer one-word entry points
 - Routes that change settings use `require_settings_admin`: an open server (no accounts yet) must not let anyone prepare a wrong address for reset links.
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
-- The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision).
+- The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision). Its scheduled task runs as SYSTEM, so only the copy in Program Files may be used for it (`can_run_as_system`).
 - Two printers can't have names that become the same queue name on a computer (`queue_name` in `app/main.py` must match the agent's `sanitize_queue_name`).
 - Label and receipt printers (`printers.kind` other than `office`) never fall back to the standard Windows driver: it sends PDF, which they can't print. `PrinterKind` in `app/main.py` must match the agent's `LABEL_KINDS`.
 - PrintBridge manages network printers only. Don't add support for USB printers (owner's decision, 2026-12).

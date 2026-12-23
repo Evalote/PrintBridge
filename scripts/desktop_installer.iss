@@ -43,4 +43,20 @@ Name: "{autoprograms}\PrintBridge"; Filename: "{app}\PrintBridge.exe"
 Name: "{autodesktop}\PrintBridge"; Filename: "{app}\PrintBridge.exe"; Tasks: desktopicon
 
 [Run]
+; For printers that an earlier version added. Does nothing if there are none.
+Filename: "{app}\PrintBridge.exe"; Parameters: "--set-up-job-reports"; Flags: runhidden
 Filename: "{app}\PrintBridge.exe"; Description: "{cm:LaunchProgram,PrintBridge}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/end /tn ""PrintBridge print jobs"""; Flags: runhidden; RunOnceId: "EndJobReports"
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""PrintBridge print jobs"" /f"; Flags: runhidden; RunOnceId: "DeleteJobReports"
+
+[Code]
+// The task that reports print jobs may be running, which would keep files in use.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/end /tn "PrintBridge print jobs"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
