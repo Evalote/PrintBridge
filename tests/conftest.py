@@ -13,8 +13,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package",
-               "app.rate_limit", "app.printer_status", "app.main"]
+APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.mailer",
+               "app.printer_alerts", "app.printer_status", "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):
@@ -22,6 +22,8 @@ def _fresh_app(tmp_path, monkeypatch, env=None):
     for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MICROSOFT_CLIENT_ID",
                 "MICROSOFT_CLIENT_SECRET", "PRINTBRIDGE_ADDONS"):
         monkeypatch.delenv(key, raising=False)
+    for key in [k for k in os.environ if k.startswith(("PRINTBRIDGE_SMTP_", "PRINTBRIDGE_PUBLIC_URL"))]:
+        monkeypatch.delenv(key)
     # Tests must not contact the made-up printer addresses they use.
     monkeypatch.setenv("PRINTBRIDGE_CHECK_SECONDS", "0")
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret-not-for-production")

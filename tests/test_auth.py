@@ -117,5 +117,8 @@ def test_session_from_another_database_is_rejected(secured):
     """Same SESSION_SECRET_KEY, fresh database: user id 1 is now someone else."""
     admin, _ = secured
     with admin.main.db.get_db() as conn:
-        conn.execute("UPDATE users SET email = 'other@example.com', provider_subject = 'other@example.com' WHERE email = 'admin@example.com'")
+        user = dict(conn.execute("SELECT * FROM users WHERE email = 'admin@example.com'").fetchone())
+        conn.execute("DELETE FROM users WHERE id = ?", (user["id"],))
+        conn.execute("INSERT INTO users (id, email, provider, provider_subject, role) VALUES (?, ?, 'local', 'x', 'admin')",
+                     (user["id"], user["email"]))
     assert admin.get("/api/users").status_code == 401

@@ -66,7 +66,7 @@ def test_crafted_user_name_does_not_run_on_delete_or_role_change(client, live_ur
     prompts = []
     page.on("dialog", lambda d: (prompts.append(d.message), d.dismiss()))
     page.goto(f"{live_url}/login")
-    page.fill("#login-email", "admin@example.com")
+    page.fill("#login-username", "admin@example.com")
     page.fill("#login-password", "adminpass1")
     page.click("button[type=submit]")
     page.click('[data-page="local-users"]')
@@ -324,3 +324,53 @@ def test_drop_a_file(client, live_url, browser_page):
     page.wait_for_function("document.getElementById('d-file-name').innerText === 'mac.ppd'")
     page.click("#d-submit")
     page.wait_for_selector("#drivers-table >> text=mac.ppd")
+
+
+def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkeypatch):
+    for name, value in {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "p@example.com", "PUBLIC_URL": live_url}.items():
+        monkeypatch.setenv(f"PRINTBRIDGE_{name}", value)
+    sent = []
+    monkeypatch.setattr(client.main.mailer, "send", lambda to, subject, body: sent.append((to, body)))
+    page = browser_page
+
+    def sign_in(username, password):
+        page.fill("#login-username", username)
+        page.fill("#login-password", password)
+        page.click("button[type=submit]")
+
+    page.goto(f"{live_url}/#local-users")
+    page.fill("#lu-username", "Billy")
+    page.fill("#lu-password", "password1")
+    page.click("text=Create account")
+    page.wait_for_selector("#login-username")  # the first account turns on sign-in
+    sign_in("billy", "password1")
+
+    page.click('[data-page="local-users"]')
+    page.click("#all-users-table button[title=Edit]")
+    page.fill("#edit-user-email", "billy@example.com")
+    page.locator("#all-users-table button", has_text="Save").focus()
+    page.wait_for_timeout(4500)  # the automatic refresh doesn't throw the edit away
+    assert page.input_value("#edit-user-email") == "billy@example.com"
+    page.click("#all-users-table >> text=Save")
+    page.wait_for_selector("#all-users-table >> text=billy@example.com")
+    page.fill("#email-test-to", "billy@example.com")
+    page.click("#email-test-button")
+    page.wait_for_selector("#email-test-result.success")
+    assert sent.pop()[0] == ["billy@example.com"]
+
+    page.click("text=Sign out")
+    page.click("text=Forgot your password?")
+    page.fill("#forgot-username", "billy")
+    page.click("text=Email me a link")
+    page.wait_for_selector("#forgot-done")
+    page.goto(re.search(r"http\S+", sent[0][1]).group())
+    page.fill("#reset-password", "password2")
+    page.fill("#reset-again", "password3")
+    page.click("text=Save password")
+    page.wait_for_selector("text=The passwords aren't the same.")
+    page.fill("#reset-again", "password2")
+    page.click("text=Save password")
+    page.wait_for_selector("#reset-done")
+    page.click("text=Go to sign in")
+    sign_in("billy", "password2")
+    page.wait_for_selector("#page-dashboard.active")

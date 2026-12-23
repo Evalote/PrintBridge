@@ -15,11 +15,13 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 from . import database as db
+from . import printer_alerts
 
 logger = logging.getLogger("uvicorn.error")
 
 DEFAULT_SECONDS = 60
 CONNECT_TIMEOUT = 2
+NAME_NOT_FOUND = "The server can't find this name"
 DEFAULT_PORTS = {"socket": 9100, "ipp": 631, "ipps": 631, "lpd": 515, "http": 80, "https": 443}
 # Many printers take one job at a time on port 9100 and refuse other
 # connections meanwhile. Their other ports still show that they are on.
@@ -71,7 +73,7 @@ def probe(address: str | None) -> tuple[str, str | None]:
             socket.create_connection((host, port), timeout=CONNECT_TIMEOUT).close()
             return "online", None
         except (socket.gaierror, UnicodeError):
-            return "unknown", "The server can't find this name"
+            return "unknown", NAME_NOT_FOUND
         except OSError as e:
             if e.errno == errno.ENETUNREACH:
                 return "unknown", "The server isn't connected to this network"
@@ -82,12 +84,18 @@ def check_printer(printer_id: int, address: str | None):
     status, detail = probe(address)
     now = time.time()
     with db.get_db() as conn:
+        if detail == NAME_NOT_FOUND and conn.execute(
+                "SELECT 1 FROM printers WHERE id = ? AND last_online_at IS NOT NULL", (printer_id,)).fetchone():
+            # Names such as printer.local come from the printer itself, so they
+            # disappear when it is switched off.
+            status = "offline"
         # The address may have been changed during the check, and then this
         # result is about another printer.
         conn.execute(
             """UPDATE printers SET status = :status, status_detail = :detail, checked_at = :now,
                    last_online_at = CASE :status WHEN 'online' THEN :now ELSE last_online_at END,
-                   offline_since = CASE :status WHEN 'offline' THEN COALESCE(offline_since, :now) END
+                   offline_since = CASE :status WHEN 'offline' THEN COALESCE(offline_since, :now) END,
+                   offline_alerted_at = CASE :status WHEN 'online' THEN NULL ELSE offline_alerted_at END
                WHERE id = :id AND printer_uri IS :address""",
             {"status": status, "detail": detail, "now": now, "id": printer_id, "address": address},
         )
@@ -106,7 +114,8 @@ def check_all():
 
 
 class Checker:
-    """Checks every printer at a fixed interval, in a background thread."""
+    """Checks every printer at a fixed interval, in a background thread, and
+    sends the emails about printers that went offline."""
 
     def __init__(self):
         self.interval = seconds_between_checks()
@@ -136,6 +145,7 @@ class Checker:
             self._wake.clear()
             try:
                 check_all()
+                printer_alerts.send_due()
             except Exception:
                 logger.exception("Checking the printers failed; trying again in %s seconds", self.interval)
             if not self._stopping:

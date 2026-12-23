@@ -26,24 +26,25 @@
     {% endif %}
 
     <form class="form" onsubmit="return doLocalLogin(event)">
-      <label class="field">Email<input type="email" id="login-email" autocomplete="username" required></label>
+      <label class="field">Username or email<input id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label class="field">Password<input type="password" id="login-password" autocomplete="current-password" required></label>
       <button type="submit">Sign in</button>
       <p class="error" id="login-error" style="margin:0" role="alert" hidden></p>
     </form>
+    <p class="hint" style="text-align:center"><a href="/forgot-password">Forgot your password?</a></p>
   </div>
 
   <script>
     async function doLocalLogin(e) {
       e.preventDefault();
-      const email = document.getElementById('login-email').value;
+      const username = document.getElementById('login-username').value;
       const password = document.getElementById('login-password').value;
       const errorEl = document.getElementById('login-error');
       errorEl.hidden = true;
 
       const res = await fetch('/auth/login/local', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({email, password})
+        body: JSON.stringify({username, password})
       });
 
       if (res.ok) {

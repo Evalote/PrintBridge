@@ -1,6 +1,6 @@
 # Roadmap
 1. **Run the tests in CI.** There is no test workflow yet, only the Docker image one. Then add `e2e-cups` and a Windows agent job (both unproven).
-2. **More status**: email when a printer goes offline; what a printer reports about itself (paper, toner); when each computer was last seen.
+2. **More status**: what a printer reports about itself (paper, toner); when each computer was last seen.
 3. **Windows E2E on CI**: `windows-driver.yml` installs and prints through a vendor driver and reads the job back from the print log. Still to add: a normal Windows 11 PC.
 4. **OEM driver install**: works on Windows, needs a try with a real vendor package and printer. Mac and Linux are designed, not built. See `docs/VENDOR_DRIVERS.md`.
 5. Hardening: CSRF for cookie-auth mutations; HTTPS/reverse-proxy guide.

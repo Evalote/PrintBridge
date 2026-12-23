@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS printers (
     checked_at REAL,
     last_online_at REAL,
     offline_since REAL,
+    offline_alerted_at REAL,
     quick_code TEXT UNIQUE,
     printer_uri TEXT,
     kind TEXT NOT NULL DEFAULT 'office',
@@ -78,7 +79,8 @@ CREATE TABLE IF NOT EXISTS print_jobs (
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT UNIQUE NOT NULL,
+    username TEXT UNIQUE,
+    email TEXT UNIQUE,
     name TEXT,
     picture TEXT,
     provider TEXT NOT NULL,
@@ -88,6 +90,9 @@ CREATE TABLE IF NOT EXISTS users (
     org_domain TEXT,
     created_at REAL,
     last_login_at REAL,
+    session_stamp TEXT,
+    reset_token_hash TEXT,
+    reset_expires_at REAL,
     UNIQUE(provider, provider_subject)
 );
 """
@@ -136,18 +141,30 @@ def _count_jobs_per_device(conn):
         [c["name"] for c in conn.execute(f"PRAGMA index_info({index['name']})")]
         for index in conn.execute("PRAGMA index_list(print_jobs)") if index["unique"]
     ]
-    if ["printer_id", "external_job_id"] not in unique_columns:
-        return
-    columns = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(print_jobs)"))
-    create = re.search(r"CREATE TABLE IF NOT EXISTS print_jobs \(.*?\n\);", SCHEMA, re.DOTALL).group(0)
+    if ["printer_id", "external_job_id"] in unique_columns:
+        _rebuild_table(conn, "print_jobs")
+
+
+def _make_email_optional(conn):
+    """Up to 0.1.0 every account needed an email address, and there were no
+    usernames. This also adds the UNIQUE to the new username column."""
+    if any(c["name"] == "email" and c["notnull"] for c in conn.execute("PRAGMA table_info(users)")):
+        _rebuild_table(conn, "users")
+
+
+def _rebuild_table(conn, table):
+    """Copy a table into a new one that has the constraints in SCHEMA."""
+    columns = ", ".join(r["name"] for r in conn.execute(f"PRAGMA table_info({table})"))
+    create = re.search(rf"CREATE TABLE IF NOT EXISTS {table} \(.*?\n\);", SCHEMA, re.DOTALL).group(0)
+    conn.commit()
     # One transaction, so a crash halfway leaves the old table untouched.
     conn.execute("PRAGMA foreign_keys = OFF")  # only allowed outside a transaction
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute("ALTER TABLE print_jobs RENAME TO print_jobs_old")
+        conn.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
         conn.execute(create)
-        conn.execute(f"INSERT INTO print_jobs ({columns}) SELECT {columns} FROM print_jobs_old")
-        conn.execute("DROP TABLE print_jobs_old")
+        conn.execute(f"INSERT INTO {table} ({columns}) SELECT {columns} FROM {table}_old")
+        conn.execute(f"DROP TABLE {table}_old")
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -161,6 +178,7 @@ def init_db():
         conn.executescript(SCHEMA)
         _add_missing_columns(conn)
         _count_jobs_per_device(conn)
+        _make_email_optional(conn)
     if os.name == "posix":
         # It holds password hashes, so other users on this computer can't read it.
         DB_PATH.chmod(0o600)
