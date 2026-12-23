@@ -241,16 +241,23 @@ def open_app(monkeypatch):
 
     def start():
         """One at a time: tkinter mixes up the pictures of two open apps."""
-        try:
-            apps.append(ui.App())
-        except tkinter.TclError as e:
-            if "display" not in str(e):
-                raise
-            pytest.skip(f"no screen: {e}")
-        return apps[-1]
+        for attempts_left in (2, 1, 0):
+            try:
+                apps.append(ui.App())
+                return apps[-1]
+            except tkinter.TclError as e:
+                if "display" in str(e):
+                    pytest.skip(f"no screen: {e}")
+                # On GitHub's Windows machines, Tcl now and then fails to read its own
+                # init.tcl ("No error") when a process opens one window after another,
+                # as these tests do. The app opens one window per process.
+                if not attempts_left or "init.tcl" not in str(e) or "No error" not in str(e):
+                    raise
+                time.sleep(0.5)
     yield start
-    with contextlib.suppress(tkinter.TclError):  # closed by the test
-        apps[-1].destroy()
+    if apps:
+        with contextlib.suppress(tkinter.TclError):  # closed by the test
+            apps[-1].destroy()
     gc.collect()  # in this thread; see App.__init__
     gc.enable()
 
