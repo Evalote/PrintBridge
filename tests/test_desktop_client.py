@@ -153,6 +153,8 @@ def test_code_is_checked_before_asking_for_permission(computer):
     with pytest.raises(desktop.ClientError, match="already on this computer"):
         desktop.check_code("ABC123", known)
     assert desktop.check_code("ABC124", known)  # adding it again switches its driver
+    known[0]["kind"] = "zpl"
+    assert desktop.check_code("ABC123", known)  # so does marking it as a label printer
 
 
 def test_install_reports_success_failure_and_refusal(live_url, printer, computer, monkeypatch):
