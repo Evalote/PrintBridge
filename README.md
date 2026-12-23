@@ -58,8 +58,9 @@ find it in the printer's network settings.
    [downloads page](https://github.com/Evalote/PrintBridge/releases/latest) and open it.
    ([Which file do I need?](docs/DOWNLOADS.md)) Then go to
    `http://127.0.0.1:8000/` in your browser.
-2. **Create your account.** Do this first, on the **Users** page. Until the first
-   account exists, anyone on your network can open and change everything.
+2. **Create your account.** Do this first, on the **Users** page: a username and a
+   password are enough. Until the first account exists, anyone on your network
+   can open and change everything.
 3. **Add a printer.** On the **Printers** page, type its name and address. Its
    quick code appears in the list.
 4. **Set it up on a computer.** Install the Windows app from the same downloads

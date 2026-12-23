@@ -92,7 +92,7 @@ def main():
     app.view.address.insert(0, address)
     app.view.connect()
     wait(2)
-    app.view.email.insert(0, EMAIL)
+    app.view.username.insert(0, EMAIL)
     picture("2-sign-in")
     app.view.password.insert(0, "wrong")
     app.view.sign_in()

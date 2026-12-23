@@ -15,6 +15,7 @@ import queue
 import sys
 import threading
 import time
+import webbrowser
 from pathlib import Path
 
 import desktop_client as client
@@ -251,36 +252,40 @@ class SignIn(CenteredView):
                 plain_button(row, f"Use {PROVIDERS[provider]}", lambda p=provider: self.use_browser(p),
                              width=width).pack(side="left", padx=(10 if i else 0, 0))
             label(self.form, "or with your PrintBridge account", 12, MUTED).pack(pady=(8, 4))
-        label(self.form, "Email", 13, weight="bold").pack(anchor="w")
-        self.email = entry(self.form, width=320)
-        self.email.pack(pady=(4, 10))
+        label(self.form, "Username or email", 13, weight="bold").pack(anchor="w")
+        self.username = entry(self.form, width=320)
+        self.username.pack(pady=(4, 10))
         label(self.form, "Password", 13, weight="bold").pack(anchor="w")
         self.password = entry(self.form, width=320, show="•")
         self.password.pack(pady=(4, 0))
-        self.email.bind("<Return>", lambda _: self.password.focus_set())
+        self.username.bind("<Return>", lambda _: self.password.focus_set())
         self.password.bind("<Return>", lambda _: self.sign_in())
         self.submit_button("Sign in", self.sign_in)
         self.add_error(message)
+        if app.server.password_reset:
+            link_button(self.form, "Forgot your password?",
+                        lambda: webbrowser.open(f"{app.server.address}/forgot-password")).pack(pady=(6, 0))
         self.other = link_button(self.form, "Use another server", self.use_another_server)
         self.other.pack(pady=(6, 0))
 
-        email = client.load_settings().get("email") or ""
-        self.email.insert(0, email)
-        first = self.password if email else self.email
+        settings = client.load_settings()
+        username = settings.get("username") or settings.get("email") or ""  # "email" up to 0.1.0
+        self.username.insert(0, username)
+        first = self.password if username else self.username
         soon(first, 100, first.focus_set)
 
     def sign_in(self):
         if self.button.cget("state") == "disabled":
             return
-        email, password = self.email.get().strip(), self.password.get()
-        if not email or not password:
-            return self.failed("Enter your email and password.")
+        username, password = self.username.get().strip(), self.password.get()
+        if not username or not password:
+            return self.failed("Enter your username and password.")
         self.busy("Signing in...")
         server = self.app.server
 
         def work():
-            server.sign_in(email, password)
-            client.save_settings(email=email)
+            server.sign_in(username, password)
+            client.save_settings(username=username)
             return server.person()
         self.app.background(self, work, self.signed_in, self.wrong_password)
 

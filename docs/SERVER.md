@@ -56,6 +56,12 @@ quick codes), drivers, devices and job counts, but can't change anything or see
 the Users page. Role changes and account removals take effect immediately, even
 for someone who is signed in.
 
+An account needs only a **username** and a **password**. An **email address** is
+optional: it is where password reset links go, and it works for signing in too.
+Accounts made before usernames existed keep signing in with their email. The
+pencil button on the Users page changes a username, name, email or password. A
+new password signs that person out everywhere else.
+
 To keep people signed in when the server restarts, set `SESSION_SECRET_KEY` to a
 long random value. This command makes one:
 
@@ -63,20 +69,49 @@ long random value. This command makes one:
 python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
+## Outgoing email
+
+With this set up, people who forget their password can get a link by email that
+lets them choose a new one. The link works once, for one hour. Without it, an
+admin sets a new password for them on the Users page.
+
+You need an email account or mail server that may send messages. Your provider's
+help pages list its "SMTP" settings; many want an "app password" instead of
+your normal one. Then start the server with these settings:
+
+| Variable | Example | Purpose |
+|---|---|---|
+| `PRINTBRIDGE_SMTP_HOST` | `smtp.example.com` | The mail server |
+| `PRINTBRIDGE_SMTP_USERNAME` | `printers@example.com` | Leave out if it needs no sign-in |
+| `PRINTBRIDGE_SMTP_PASSWORD` | | Its password. Only read from here: never stored or shown |
+| `PRINTBRIDGE_SMTP_FROM` | `printers@example.com` | The sender. Default: the username, if that is an email address |
+| `PRINTBRIDGE_PUBLIC_URL` | `http://192.168.1.10:8000` | This server's address, as other computers open it. Reset links start with it, and are off without it |
+| `PRINTBRIDGE_SMTP_SECURITY` | `starttls` | `starttls` (default), `ssl`, or `none` for a mail server on your own network |
+| `PRINTBRIDGE_SMTP_PORT` | `587` | Default: 587 for `starttls`, 465 for `ssl`, 25 for `none` |
+
+With Docker, put them in a file such as `printbridge.env`, one `NAME=value` per
+line without quotes, and add `--env-file printbridge.env` to the `docker run`
+command. Keep that file private. On TrueNAS, add them as environment variables
+of the app.
+
+Restart the server, then press **Send test** under Outgoing email on the Users
+page. If it fails, the reason appears there.
+
 ## If no admin can sign in
 
-This happens when the only admin forgot their password, or when the server used
+This happens when the only admin forgot their password and can't get a
+[reset link](#outgoing-email), or when the server used
 Google or Microsoft sign-in. That was part of version 0.1.0 and isn't in the
 versions after it. The server stays closed until an admin can sign in again.
 
-On the computer that runs the server, give an admin a new password. Use the email
-the admin already has, or a new one. The command asks for the password. It isn't
+On the computer that runs the server, give an admin a new password. Use the username
+or email the admin already has, or a new username. The command asks for the password. It isn't
 in version 0.1.0 itself, only in the versions after it:
 
-- **Docker:** `docker exec -it printbridge python -m app.serve --set-admin you@example.com`
+- **Docker:** `docker exec -it printbridge python -m app.serve --set-admin billy`
 - **Downloaded server:** open a terminal in its folder and add
-  `--set-admin you@example.com` after the program's name
-- **From source:** `venv/bin/python -m app.serve --set-admin you@example.com`
+  `--set-admin billy` after the program's name
+- **From source:** `venv/bin/python -m app.serve --set-admin billy`
   (Windows: `venv\Scripts\python` instead of `venv/bin/python`)
 
 If you start the server with your own `PRINTBRIDGE_DATA_DIR` or `--data-dir`,
@@ -93,6 +128,7 @@ All settings are environment variables, and all are optional.
 | `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
 | `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
+| `PRINTBRIDGE_SMTP_*`, `PRINTBRIDGE_PUBLIC_URL` | [Outgoing email](#outgoing-email). Default: off |
 
 ## Security limits
 
@@ -102,7 +138,8 @@ All settings are environment variables, and all are optional.
   own key, which job reports (`POST /api/print-jobs`) and driver downloads must
   carry. An admin can revoke a computer on the Devices page.
 - Wrong guesses are limited over any 5 minutes: 10 passwords per account from
-  one address, 50 sign-ins per address, and 30 quick codes per address. Good
+  one address, 50 sign-ins per address, and 30 quick codes per address. Reset emails are limited to 3 per account and
+  10 per address in 15 minutes. Good
   sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
   with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
   the proxy's address and its limits.
