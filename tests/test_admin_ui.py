@@ -196,7 +196,7 @@ def test_printer_filters_survive_the_automatic_refresh(client, live_url, browser
     page.evaluate("refreshAll({ auto: true })")
     assert rows.count() == 1 and "Front desk" in rows.inner_text()
     page.fill("#printers-search", "")
-    page.select_option("#printers-driver", label="gdi.zip")
+    page.select_option("#printers-driver", label="Brother printer driver (2 models)")
     assert rows.count() == 1 and "Upstairs Printer" in rows.inner_text()
     page.reload()
     assert page.locator("#page-printers").is_visible()
@@ -246,7 +246,7 @@ def test_chosen_colors_are_remembered(client, live_url, browser_page):
 
 def test_delete_driver_button(client, live_url, browser_page):
     printer_with_several_drivers(client)
-    client.post("/api/drivers", data={"vendor": "Brother"}, files={"file": ("gdi.7z", b"x")})
+    client.post("/api/drivers", data={"vendor": "Brother"}, files={"file": ("mac.ppd", b"x")})
     page = browser_page
     prompts = []
     page.on("dialog", lambda d: (prompts.append(d.message), d.accept()))
@@ -254,9 +254,57 @@ def test_delete_driver_button(client, live_url, browser_page):
     rows = page.locator("#drivers-table tbody tr")
     page.wait_for_selector("#drivers-table button")
     assert page.evaluate("(t => t.scrollWidth <= t.parentElement.clientWidth)(document.getElementById('drivers-table'))")
-    for filename, warning in (("gdi.7z", "No printer uses it"), ("gdi.zip", "Upstairs Printer")):
+    for filename, warning in (("mac.ppd", "No printer uses it"), ("gdi.zip", "Upstairs Printer")):
         with page.expect_response("**/api/drivers/*"):
             rows.filter(has_text=filename).locator("button[title=Delete]").click()
         page.wait_for_function("name => !document.getElementById('drivers-table').innerText.includes(name)", arg=filename)
         assert warning in prompts[-1]
     assert client.get("/api/printers").json()[0]["driver_id"] is None
+
+
+def test_upload_a_folder_then_rename_the_driver(client, live_url, browser_page, tmp_path):
+    folder = tmp_path / "Office laser"
+    (folder / "amd64").mkdir(parents=True)
+    source = Path(__file__).resolve().parent / "windows_driver"
+    (folder / "pbtest.inf").write_bytes((source / "pbtest.inf").read_bytes())
+    (folder / "amd64" / "pbtest.gpd").write_bytes((source / "pbtest.gpd").read_bytes())
+    page = browser_page
+    page.goto(f"{live_url}/#drivers")
+
+    page.click("#d-submit")
+    assert "Choose a file or folder first" in page.inner_text("#d-error")
+    page.set_input_files("#d-file", folder / "pbtest.inf")
+    page.click("#d-submit")
+    page.wait_for_selector("#d-error >> text=Drop the whole folder")
+
+    page.set_input_files("#d-folder", folder)
+    assert (page.inner_text("#d-file-name"), page.inner_text("#d-file-hint")[:7]) == ("Office laser", "2 files")
+    with page.expect_response("**/api/drivers") as response:
+        page.click("#d-submit")
+    assert response.value.status == 200, response.value.text()
+    row = page.locator("#drivers-table tbody tr")
+    page.wait_for_selector("#drivers-table >> text=PrintBridge Test Driver")
+    assert "Office laser.zip" in row.inner_text()
+    with zipfile.ZipFile(client.main.UPLOAD_DIR / "Office laser.zip") as z:
+        assert sorted(z.namelist()) == ["Office laser/amd64/pbtest.gpd", "Office laser/pbtest.inf"]
+
+    page.click("#drivers-table button[title=Edit]")
+    page.fill("#edit-driver-name", HTML_BREAKOUT)
+    page.evaluate("refreshAll({ auto: true })")
+    with page.expect_response("**/api/drivers/*"):
+        page.click("#drivers-table >> text=Save")
+    page.wait_for_selector("#drivers-table button[title=Edit]")
+    assert HTML_BREAKOUT in row.inner_text() and page.evaluate("window.pwned") is None
+
+
+def test_drop_a_file(client, live_url, browser_page):
+    page = browser_page
+    page.goto(f"{live_url}/#drivers")
+    page.evaluate("""() => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File(['x'], 'mac.ppd'));
+        document.getElementById('d-file').dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    }""")
+    page.wait_for_function("document.getElementById('d-file-name').innerText === 'mac.ppd'")
+    page.click("#d-submit")
+    page.wait_for_selector("#drivers-table >> text=mac.ppd")

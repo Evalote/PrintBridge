@@ -60,6 +60,7 @@ cd PrintBridge
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+python scripts/get_7zip.py      # opens .7z and .exe driver packages
 uvicorn app.main:app --host 0.0.0.0 --reload
 ```
 
@@ -128,29 +129,25 @@ All settings are environment variables, and all are optional.
    retired), click **Regenerate** next to that printer — the old code stops
    working immediately and a new one takes its place.
 9. Try uploading a file on the Drivers page. It's stored in the `uploads`
-   folder of the data directory and listed in the drivers table. A `.zip`
-   holding a Windows driver's `.inf` file is installed by the agent once it's
-   assigned to a printer; other files are only stored. See
+   folder of the data directory and listed in the drivers table. Windows
+   drivers can be a `.zip`, `.7z`, `.rar`, `.cab`, some setup `.exe` files, or
+   a whole folder. The agent installs one once it's assigned to a printer. See
    [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md).
 10. To see print jobs on the dashboard, run the agent with `--watch-jobs`
     (see [`agent/README.md`](agent/README.md)).
 
 ## Driver version detection and assignment
 
-If you leave the Version field blank when uploading a driver, the server
-inspects the file. A `.zip` is unpacked first, and the most likely installer
-or driver file inside it is inspected instead.
+If you leave the name, vendor or version blank when uploading a driver, the
+server reads them from the package:
 
-- **`.ppd` files** — reads the real `*FileVersion` field from the PPD header
-  (the same format CUPS and macOS use for driver definitions).
-- **`.exe` / `.msi` / `.dll`** — reads the file's embedded Windows version
-  resource (`ProductVersion`), the same info you'd see in the file's
-  Properties → Details tab in Windows Explorer. If there isn't one, this
-  falls through to the next method. It hasn't been tested against a real
-  vendor installer.
-- **Anything else** — falls back to spotting a version-shaped number in the
-  filename itself (e.g. `hp_upd_7.2.0.exe` → `7.2.0`), so treat it as a
-  guess.
+- **Windows drivers** — from the driver's `.inf` file.
+- **`.ppd` files** — the version comes from the `*FileVersion` field in the
+  file, the same format CUPS and macOS use for driver definitions.
+- **Anything else** — a version-shaped number in the filename (e.g.
+  `driver_7.2.0.pkg` → `7.2.0`), so treat it as a guess.
+
+You can change all three later with the pencil button.
 
 The Drivers table shows which method found it, under the version.
 

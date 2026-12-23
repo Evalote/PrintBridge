@@ -20,6 +20,9 @@ try {
         try { Invoke-RestMethod "$base/api/printers" | Out-Null; break } catch { Start-Sleep -Milliseconds 500 }
     }
     if ((Invoke-WebRequest "$base/" -UseBasicParsing).Content -notmatch "Version $expected") { throw 'The console page is broken' }
+    $package = Join-Path $PSScriptRoot '../tests/packages/driver.7z'
+    $driver = curl.exe -fsS -F "file=@$package" "$base/api/drivers"
+    if ("$driver" -notmatch 'PrintBridge Test Driver') { throw "The server can't open a .7z driver package" }
     $body = @{ name = 'PB Smoke'; printer_uri = 'ipp://127.0.0.1/ipp/print' } | ConvertTo-Json
     $printer = Invoke-RestMethod "$base/api/printers" -Method Post -ContentType 'application/json' -Body $body
     & $Agent --server $base --code $printer.quick_code --device-name smoke-box

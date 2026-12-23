@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Reque
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.base_client.errors import OAuthError
 from joserfc.errors import JoseError
@@ -20,6 +21,7 @@ from . import __version__
 from . import database as db
 from . import driver_inspect
 from . import driver_package
+from . import driver_upload
 from . import auth
 from . import desktop_login
 from . import rate_limit
@@ -76,6 +78,7 @@ def refuse_if_limited(wait: int):
 def on_startup():
     db.init_db()
     describe_older_uploads()
+    name_older_uploads()
 
 
 def describe_older_uploads():
@@ -95,6 +98,22 @@ def describe_older_uploads():
                     (path.stat().st_size, driver_package.sha256_file(path),
                      json.dumps(driver_package.windows_models(path)), row["id"]),
                 )
+
+
+def name_older_uploads():
+    """Drivers used to be called after their file, such as gdi.zip. Give those a
+    name from the driver itself, once."""
+    with db.get_db() as conn:
+        for row in conn.execute("SELECT * FROM drivers WHERE original_name IS NULL").fetchall():
+            name, vendor = row["name"], row["vendor"]
+            models = json.loads(row["windows_models"] or "[]")
+            path = UPLOAD_DIR / (row["filename"] or "")
+            if models and path.is_file():
+                found_vendor, name = driver_package.vendor_and_name(path, models)
+                vendor = vendor or found_vendor
+            conn.execute("UPDATE drivers SET name = ?, vendor = ?, original_name = ? WHERE id = ?",
+                         (name, vendor, row["name"], row["id"]))
+            conn.execute("UPDATE printers SET driver = ? WHERE driver_id = ?", (name, row["id"]))
 
 
 def current_user(request: Request) -> dict | None:
@@ -184,6 +203,12 @@ class PairRequest(BaseModel):
     code: str
     device_name: str
     os: str = "unknown"
+
+
+class DriverUpdate(BaseModel):
+    name: str = Field(max_length=200)
+    vendor: str = Field("", max_length=200)
+    version: str = Field("", max_length=100)
 
 
 class PrinterDriverUpdate(BaseModel):
@@ -367,17 +392,15 @@ def install_problem(driver) -> str | None:
     Shown in the console and printed by the agent, so it has no capital or full stop."""
     if models_of(driver):
         return None if driver["sha256"] else "the server has no checksum for this package; upload it again"
-    extension = Path(driver["name"]).suffix.lower()
-    if extension == ".inf":
-        return "a .inf file needs the files next to it; zip the whole folder it came in and upload the .zip"
-    if extension in (".exe", ".msi"):
-        return ("setup programs are never run; unpack it, for example with 7-Zip, then zip the folder "
-                "that holds the .inf file and upload the .zip")
-    if extension in (".7z", ".rar"):
-        return f"a {extension} file can't be read; make a .zip of the same folder and upload that"
-    if extension == ".zip":
-        return "no Windows printer driver (.inf) was found in this .zip"
-    return "only a .zip with a Windows printer driver (.inf) can be installed automatically"
+    extension = Path(driver["filename"] or driver["name"]).suffix.lower()
+    if extension in (".inf", ".exe", ".msi", ".7z", ".rar"):
+        # Stored by an older version, before the server could open these.
+        return "this file was stored as it is; delete it and upload the package again"
+    return "this package has no Windows printer driver; it is only stored"
+
+
+def describe_driver(driver) -> dict:
+    return {**dict(driver), "windows_models": model_names(driver), "problem": install_problem(driver)}
 
 
 def package_for_agent(conn, printer) -> dict | None:
@@ -396,7 +419,7 @@ def package_for_agent(conn, printer) -> dict | None:
 
     return {
         "id": driver["id"],
-        "filename": driver["name"],
+        "filename": driver["filename"] or driver["name"],
         "size": driver["size"],
         "sha256": driver["sha256"],
         "model": model,
@@ -424,50 +447,50 @@ def extracted_folder(filename: str) -> Path:
 def list_drivers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM drivers ORDER BY id").fetchall()
-        return [{**dict(r), "windows_models": model_names(r), "problem": install_problem(r)} for r in rows]
+        return [describe_driver(r) for r in rows]
 
 
 @app.post("/api/drivers")
-async def upload_driver(
-    vendor: str = Form(...),
-    version: str = Form(""),
-    file: UploadFile = File(...),
+def upload_driver(
+    file: list[UploadFile] = File(...),
+    name: str = Form("", max_length=200),
+    vendor: str = Form("", max_length=200),
+    version: str = Form("", max_length=100),
     _user: dict = Depends(require_admin),
 ):
-    # Strip any directory components a client put in the filename — otherwise
-    # "../../x" would write outside the uploads folder (path traversal).
-    safe_name = Path((file.filename or "").replace("\\", "/")).name
-    if not safe_name:
-        raise HTTPException(status_code=422, detail="Invalid filename")
-    file.filename = safe_name
-    dest = free_upload_path(file.filename)
-    contents = await file.read()
-    dest.write_bytes(contents)
+    """Takes one package, or all files of a driver folder. Name, vendor and
+    version are read from the driver when they are left blank."""
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    # Prepared in a folder of its own, so a refused upload leaves nothing behind.
+    with tempfile.TemporaryDirectory(dir=UPLOAD_DIR, prefix=".new-") as temp:
+        try:
+            prepared = driver_upload.prepare([(f.filename or "", f.file) for f in file], Path(temp))
+        except driver_upload.UploadRefused as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        dest = free_upload_path(prepared.name)
+        prepared.rename(dest)
+    original_name = dest.name if len(file) > 1 else Path(file[0].filename.replace("\\", "/")).name
 
-    # If this is a zip (which is how most real vendor driver downloads
-    # arrive — an installer plus support files, not a bare .exe/.ppd),
-    # unpack it and figure out which file inside is actually the driver.
     extracted_filename = None
     inspect_path = dest
-    inspect_filename = file.filename
-
-    if file.filename.lower().endswith(".zip"):
+    if dest.name.lower().endswith(".zip"):
         extract_dir = extracted_folder(dest.name)
         found = driver_inspect.find_driver_in_archive(dest, extract_dir)
         if found:
             extracted_filename = found.relative_to(UPLOAD_DIR).as_posix()
             inspect_path = found
-            inspect_filename = found.name
 
     # A Windows driver package often carries helper programs too. What gets
     # installed is the .inf, so show that file and its version.
     models = driver_package.windows_models(dest)
+    found_vendor = found_name = ""
     inf_version = None
-    if models and extracted_filename:
+    if models:
+        found_vendor, found_name = driver_package.vendor_and_name(dest, models)
         inf_path = extract_dir / models[0]["inf"]
         if inf_path.is_file():
             extracted_filename = inf_path.relative_to(UPLOAD_DIR).as_posix()
-            inspect_path, inspect_filename = inf_path, inf_path.name
+            inspect_path = inf_path
             inf_version = driver_package.inf_version(inf_path)
 
     detection_method = "manual"
@@ -477,30 +500,47 @@ async def upload_driver(
     elif inf_version:
         final_version, detection_method = inf_version, "inf_driver_version"
     else:
-        detected = driver_inspect.detect_version(inspect_path, inspect_filename)
+        detected = driver_inspect.detect_version(inspect_path, inspect_path.name)
         final_version = detected["version"] or ""
         detection_method = detected["method"]
 
-    sha256 = driver_package.sha256_file(dest)
-
+    row = {
+        "name": name.strip() or found_name or original_name,
+        "vendor": vendor.strip() or found_vendor,
+        "version": final_version,
+        "filename": dest.name,
+        "original_name": original_name,
+        "detection_method": detection_method,
+        "extracted_filename": extracted_filename,
+        "size": dest.stat().st_size,
+        "sha256": driver_package.sha256_file(dest),
+        "windows_models": json.dumps(models),
+        "created_at": time.time(),
+    }
     with db.get_db() as conn:
-        cur = conn.execute(
-            """INSERT INTO drivers (name, vendor, version, filename, detection_method, extracted_filename,
-                                    size, sha256, windows_models, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (file.filename, vendor, final_version, dest.name, detection_method, extracted_filename,
-             len(contents), sha256, json.dumps(models), time.time()),
-        )
-        return {
-            "id": cur.lastrowid,
-            "name": file.filename,
-            "vendor": vendor,
-            "version": final_version,
-            "detection_method": detection_method,
-            "extracted_filename": extracted_filename,
-            "sha256": sha256,
-            "windows_models": list(dict.fromkeys(m["name"] for m in models)),
-        }
+        driver_id = conn.execute(
+            f"INSERT INTO drivers ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values())).lastrowid
+        driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (driver_id,)).fetchone()
+        return describe_driver(driver)
+
+
+@app.patch("/api/drivers/{driver_id}")
+def update_driver(driver_id: int, payload: DriverUpdate, _user: dict = Depends(require_admin)):
+    """Changes what the console calls a driver. The package itself, and the
+    driver name that Windows uses, stay the same."""
+    name, vendor, version = payload.name.strip(), payload.vendor.strip(), payload.version.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="The name can't be empty")
+    with db.get_db() as conn:
+        driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (driver_id,)).fetchone()
+        if not driver:
+            raise HTTPException(status_code=404, detail="Driver not found")
+        method = driver["detection_method"] if version == (driver["version"] or "") else "manual"
+        conn.execute("UPDATE drivers SET name = ?, vendor = ?, version = ?, detection_method = ? WHERE id = ?",
+                     (name, vendor, version, method, driver_id))
+        conn.execute("UPDATE printers SET driver = ? WHERE driver_id = ?", (name, driver_id))
+        return describe_driver(conn.execute("SELECT * FROM drivers WHERE id = ?", (driver_id,)).fetchone())
 
 
 @app.delete("/api/drivers/{driver_id}")

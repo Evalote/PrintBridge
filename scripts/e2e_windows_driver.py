@@ -81,9 +81,9 @@ def main():
         [*server_command, "--host", "127.0.0.1", "--port", str(server_port)],
         cwd=ROOT, env={**os.environ, "PRINTBRIDGE_DATA_DIR": data_dir})
 
-    def add_and_run(name: str, content: bytes, *options: str) -> str:
-        driver = httpx.post(f"{base}/api/drivers", data={"vendor": "Test"},
-                            files={"file": (f"{name}.zip", content)}).json()
+    def add_and_run(name: str, content: bytes, *options: str, kind: str = "zip") -> str:
+        driver = httpx.post(f"{base}/api/drivers", data={"vendor": "Test"}, timeout=60,
+                            files={"file": (f"{name}.{kind}", content)}).json()
         assert MODEL in driver["windows_models"], driver
         known = {p["name"]: p for p in httpx.get(f"{base}/api/printers").json()}
         printer = known.get(name) or httpx.post(f"{base}/api/printers", json={
@@ -157,6 +157,13 @@ def main():
         print("OK: adding a printer with the standard driver again updates its address")
 
         subprocess.run(["wevtutil", "sl", "Microsoft-Windows-PrintService/Operational", "/e:true"], check=True)
+        archive = folder.parent / "driver.7z"
+        subprocess.run([str(ROOT / "vendor" / "7zip" / "7z.exe"), "a", str(archive), str(folder)],
+                       check=True, stdout=subprocess.DEVNULL)
+        out = add_and_run("From 7z", archive.read_bytes(), *approve, kind="7z")
+        assert "using the vendor driver" in out
+        print("OK: a driver uploaded as .7z keeps its signature and installs")
+
         powershell("'Hello from PrintBridge' | Out-Printer -Name 'Signed'")
         for _ in range(60):
             if received:

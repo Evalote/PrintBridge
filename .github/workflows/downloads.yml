@@ -12,6 +12,7 @@ name: Downloads
       - "app/**"
       - "scripts/*downloads*"
       - "scripts/*windows*"
+      - "scripts/get_7zip.py"
       - "requirements*.txt"
       - ".github/workflows/downloads.yml"
   workflow_dispatch:

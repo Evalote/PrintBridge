@@ -125,6 +125,10 @@ def write_licenses():
     if not python_license:
         sys.exit("Python's own LICENSE.txt wasn't found")
     parts.append(f"Python {platform.python_version()}\n\n{python_license.read_text(encoding='utf-8')}")
+    seven_zip_license = ROOT / "vendor" / "7zip" / "License.txt"
+    if seven_zip_license.is_file():
+        parts.append("7-Zip, a separate program inside the server. Source code: https://github.com/ip7z/7zip\n\n"
+                     + seven_zip_license.read_text(encoding="utf-8"))
     for dist in bundled_packages():
         files = [f for f in dist.files or [] if re.search(r"licen[cs]e|copying|notice", f.name, re.I)
                  and ".dist-info" in str(f)]
@@ -141,12 +145,15 @@ def main():
     # Adding a printer on Windows needs an administrator, so the agent asks for it.
     elevate = ["--uac-admin"] if SYSTEM == "windows" else []
     build("printbridge-client", "PrintBridge client", ROOT / "agent" / "printbridge_agent.py", *elevate)
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "get_7zip.py")], check=True)
+    seven_zip = [option for name in (("7z.exe", "7z.dll") if SYSTEM == "windows" else ("7zz",) if SYSTEM == "linux" else ())
+                 for option in ("--add-binary", f"{ROOT / 'vendor' / '7zip' / name}{os.pathsep}vendor/7zip")]
     launcher = BUILD / "printbridge_server.py"
     launcher.write_text("from app.serve import main\n\nmain()\n")
     build("printbridge-server", "PrintBridge server", launcher,
           "--paths", str(ROOT),
           "--add-data", f"{ROOT / 'app' / 'templates'}{os.pathsep}app/templates",
-          "--add-data", f"{ROOT / 'app' / 'static'}{os.pathsep}app/static")
+          "--add-data", f"{ROOT / 'app' / 'static'}{os.pathsep}app/static", *seven_zip)
     if SYSTEM == "windows":
         build_desktop_installer()
     write_licenses()
