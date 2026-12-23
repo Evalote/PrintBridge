@@ -157,6 +157,13 @@ def _make_email_optional(conn):
         _rebuild_table(conn, "users")
 
 
+def _drop_old_choices(conn):
+    """The first System settings page saved these two choices, which no longer
+    exist. Without them the defaults in settings.py apply."""
+    conn.execute("""DELETE FROM settings WHERE (key = 'session_hours' AND value = '0')
+                    OR (key = 'date_format' AND value = '""')""")
+
+
 def _rebuild_table(conn, table):
     """Copy a table into a new one that has the constraints in SCHEMA."""
     columns = ", ".join(r["name"] for r in conn.execute(f"PRAGMA table_info({table})"))
@@ -184,6 +191,7 @@ def init_db():
         _add_missing_columns(conn)
         _count_jobs_per_device(conn)
         _make_email_optional(conn)
+        _drop_old_choices(conn)
     if os.name == "posix":
         # It holds password hashes, so other users on this computer can't read it.
         DB_PATH.chmod(0o600)

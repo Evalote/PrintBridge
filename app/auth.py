@@ -58,7 +58,7 @@ def get_session_user(session_user: dict) -> dict | None:
     database was reset but SESSION_SECRET_KEY kept."""
     hours = settings.get("session_hours")
     # Sessions from before this setting existed don't say when they started.
-    if hours and time.time() - session_user.get("at", 0) > hours * 3600:
+    if hours != settings.NEVER and time.time() - session_user.get("at", 0) > hours * 3600:
         return None
     with db.get_db() as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ? AND session_stamp = ?",
