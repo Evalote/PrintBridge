@@ -19,7 +19,7 @@ async function sendSettings(result, method, url, body) {
     const answer = await res.json().catch(() => ({}));
     if (!res.ok) {
       showResult(result, false, typeof answer.detail === 'string' ? answer.detail
-        : answer.detail?.[0]?.msg || 'Something went wrong. Try again.');
+        : answer.detail?.[0]?.msg || 'The request could not be completed. Try again.');
       return false;
     }
     SETTINGS = answer;
@@ -27,7 +27,7 @@ async function sendSettings(result, method, url, body) {
     showResult(result, true, 'Saved');
     return true;
   } catch (error) {
-    showResult(result, false, "Can't reach the server.");
+    showResult(result, false, 'The server could not be reached.');
     return false;
   }
 }
@@ -45,8 +45,10 @@ function formValues(form) {
 async function saveSettings(e) {
   e.preventDefault();
   const values = formValues(e.target);
+  if (values.public_url === '') values.public_url = currentAddress();
   if (await sendSettings(e.target.querySelector('.result'), 'PATCH', '/api/settings', values)) {
     if ('update_check' in values) checkForUpdates();
+    if ('public_url' in values) showAddress();
     render();  // dates may look different now
   }
 }
@@ -62,7 +64,7 @@ async function saveMail(e) {
 }
 
 async function removeMail() {
-  if (!confirm('Turn off email? The mail server and its password are removed. Nobody can reset their own password, and no alerts are sent.')) return;
+  if (!confirm('Disable outgoing email? The mail server settings and password will be deleted. Password reset by email and printer alerts will stop working.')) return;
   const form = document.getElementById('mail-form');
   if (await sendSettings(form.querySelector('.result'), 'DELETE', '/api/settings/mail')) {
     for (const name of ['host', 'port', 'username', 'password', 'sender']) form.elements[name].value = '';
@@ -83,8 +85,26 @@ function showAlertAddresses() {
   show('alerts-addresses', document.querySelector('[name=alerts_to]').value === 'addresses');
 }
 
-function useThisAddress() {
-  document.getElementById('public-url').value = location.origin;
+// The address this console is open on, or '' if other computers can't use it.
+function currentAddress() {
+  return /^(localhost|.*\.localhost|127\..*|\[::1\])$/.test(location.hostname) ? '' : location.origin;
+}
+
+// The server address starts as the one an admin uses. The browser sends it,
+// because the server can't trust the address in a request (see mailer.public_url).
+async function setDefaultAddress() {
+  const field = document.getElementById('public-url');
+  if (!SETTINGS.public_url && currentAddress() && !field.matches(':disabled')) {
+    await sendSettings(field.form.querySelector('.result'), 'PATCH', '/api/settings', { public_url: currentAddress() });
+    field.form.querySelector('.result').hidden = true;
+  }
+  showAddress();
+}
+
+function showAddress() {
+  const field = document.getElementById('public-url');
+  field.value = SETTINGS.public_url;
+  show('local-address', !SETTINGS.public_url && !field.matches(':disabled'));
 }
 
 // Any picture the browser can show becomes a small PNG, so emails stay small.
@@ -104,7 +124,7 @@ async function chooseLogo(input) {
     canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
     await saveLogo(await new Promise(resolve => canvas.toBlob(resolve, 'image/png')));
   } catch (error) {
-    showResult(document.getElementById('logo-result'), false, "The browser can't open this picture. Try a PNG or JPG.");
+    showResult(document.getElementById('logo-result'), false, "This file could not be read as an image. Upload a PNG or JPG file.");
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -129,10 +149,10 @@ async function sendTestEmail(e) {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({to: fieldValue('email-test-to')})
     });
-    showResult(result, res.ok, res.ok ? 'Sent. Check that it arrived.'
-      : (await res.json().catch(() => ({}))).detail || 'Something went wrong. Try again.');
+    showResult(result, res.ok, res.ok ? 'Test email sent. Confirm that it was received.'
+      : (await res.json().catch(() => ({}))).detail || 'The request could not be completed. Try again.');
   } catch (error) {
-    showResult(result, false, "Can't reach the server.");
+    showResult(result, false, 'The server could not be reached.');
   }
   button.disabled = false;
 }
@@ -145,11 +165,11 @@ async function checkForUpdates() {
     return;
   }
   show('update-badge', update.state === 'available');
-  setText('update-badge-text', `Version ${update.latest} is out`);
-  setText('update-text', `This server runs version ${SERVER_VERSION}. ` + ({
-    available: `Version ${update.latest} is out.`,
-    current: "That's the newest one.",
-    failed: "It couldn't reach GitHub to look for a newer one.",
+  setText('update-badge-text', `Version ${update.latest} is available`);
+  setText('update-text', `Installed version: ${SERVER_VERSION}. ` + ({
+    available: `Version ${update.latest} is available.`,
+    current: 'This is the latest version.',
+    failed: 'GitHub could not be reached to check for updates.',
   }[update.state] || ''));
 }
 
@@ -158,17 +178,18 @@ function showSettings() {
   const { mail, logo_version: logo, password_min_length: shortest } = SETTINGS;
   const working = mail.state === 'on' || mail.state === 'no_links';
   document.getElementById('mail-badge').className = `badge ${working ? 'online' : ''}`;
-  document.querySelector('#mail-badge > :last-child').textContent = working ? 'Set up' : 'Not set up';
+  document.querySelector('#mail-badge > :last-child').textContent = working ? 'Configured' : 'Not configured';
+  show('no-time-zone', !SETTINGS.time_zone);
   show('mail-test', working);
   show('alerts-need-mail', !working);
   if (document.getElementById('mail-form')) {
     show('mail-remove', working);
-    document.querySelector('#mail-form [name=password]').placeholder = mail.password_saved ? 'Saved. Empty keeps it' : '';
+    document.querySelector('#mail-form [name=password]').placeholder = mail.password_saved ? 'Leave blank to keep current' : '';
   }
   document.getElementById('users-email-hint').hidden = mail.state === 'on';
   setText('users-email-hint-text', working
-    ? "People can't reset their own password until this server's address is set."
-    : "People can't reset their own password until email is set up. An admin can set a new one with the pencil button.");
+    ? 'Password reset by email is unavailable until the server address is set.'
+    : 'Password reset by email is unavailable until outgoing email is configured. Administrators can set a new password with the pencil button.');
   const preview = document.getElementById('logo-preview');
   preview.hidden = !logo;
   if (logo) preview.src = `/branding/logo.png?v=${logo}`;
@@ -179,4 +200,5 @@ function showSettings() {
 showSettings();
 showMailPort();
 showAlertAddresses();
+setDefaultAddress();
 checkForUpdates();

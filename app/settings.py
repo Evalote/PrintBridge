@@ -18,7 +18,8 @@ from . import database as db
 
 DEFAULTS = {
     "organization_name": "",
-    # Links in emails start with this. PRINTBRIDGE_PUBLIC_URL goes first.
+    # Links in emails start with this. PRINTBRIDGE_PUBLIC_URL goes first. While
+    # it's empty, settings.js saves the address an admin has the console open on.
     "public_url": "",
     # {"host", "port", "security", "username", "sender"}, or None.
     "mail": None,
@@ -28,24 +29,25 @@ DEFAULTS = {
     # Long enough for a restart or a short network problem to pass unnoticed.
     "alerts_minutes": 3,
     "password_min_length": 8,
-    # Hours after signing in. 0: until the cookie runs out, 14 days after the last visit.
-    "session_hours": 0,
-    # Empty: that of the browser, and in emails that of the server.
+    # Hours after signing in, one of SESSION_HOURS.
+    "session_hours": 336,
+    # Empty until an admin selects one: that of the browser, and in emails that of the server.
     "time_zone": "",
-    "date_format": "",
+    "date_format": "ymd",
     "update_check": True,
     "logo_version": "",
 }
 
 # For emails. formatDate in admin.html does the same in the browser.
 DATE_FORMATS = {
+    "ymd": ("%Y-%m-%d %H:%M", "2026-12-31 14:30 (ISO 8601 standard)"),
     "dmy": ("%d/%m/%Y %H:%M", "31/12/2026 14:30"),
     "mdy": ("%m/%d/%Y %I:%M %p", "12/31/2026 02:30 PM"),
-    "ymd": ("%Y-%m-%d %H:%M", "2026-12-31 14:30"),
     "dots": ("%d.%m.%Y %H:%M", "31.12.2026 14:30"),
 }
-SESSION_HOURS = {0: "After 14 days without a visit", 8: "8 hours after signing in", 24: "1 day after signing in",
-                 168: "7 days after signing in", 336: "14 days after signing in"}
+NEVER = -1
+SESSION_HOURS = {8: "8 hours after sign-in", 24: "1 day after sign-in", 168: "7 days after sign-in",
+                 336: "14 days after sign-in", 720: "30 days after sign-in", NEVER: "Never"}
 
 
 def load() -> dict:
@@ -92,7 +94,7 @@ def format_time(seconds: float) -> str:
     """A date and time for an email. It names the time zone, because the reader
     may be somewhere else."""
     zone, date_format = get("time_zone"), get("date_format")
-    pattern = DATE_FORMATS.get(date_format, DATE_FORMATS["ymd"])[0] + " %Z"
+    pattern = DATE_FORMATS[date_format][0] + " %Z"
     try:
         return datetime.fromtimestamp(seconds, zoneinfo.ZoneInfo(zone)).strftime(pattern) if zone \
             else time.strftime(pattern, time.localtime(seconds))

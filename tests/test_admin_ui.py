@@ -38,14 +38,15 @@ def browser_page():
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
+            browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"),
+                                        args=["--host-resolver-rules=MAP print.test 127.0.0.1"])
         except sync_api.Error as e:
             pytest.skip(f"Chromium not available: {e}")
         page = browser.new_page()
         outside = []
 
         def only_this_server(route):
-            if "127.0.0.1" in route.request.url:
+            if "127.0.0.1" in route.request.url or "//print.test:" in route.request.url:
                 return route.continue_()
             outside.append(route.request.url)
             route.abort()
@@ -388,7 +389,7 @@ def test_system_settings(client, live_url, browser_page, monkeypatch):
     page.fill("#login-username", "admin@example.com")
     page.fill("#login-password", "adminpass1")
     page.click("button[type=submit]")
-    page.wait_for_selector("#update-badge >> text=Version 99.0.0 is out")
+    page.wait_for_selector("#update-badge >> text=Version 99.0.0 is available")
     page.click('[data-page="settings"]')
 
     form = page.locator("#mail-form")
@@ -400,24 +401,31 @@ def test_system_settings(client, live_url, browser_page, monkeypatch):
     form.locator("button[type=submit]").click()
     form.locator(".result.success").wait_for()
     assert form.locator("[name=port]").input_value() == "465" and form.locator("[name=password]").input_value() == ""
-    assert page.is_visible("#mail-test") and page.inner_text("#mail-badge") == "Set up"
+    assert page.is_visible("#mail-test") and page.inner_text("#mail-badge") == "Configured"
     form.locator("[name=host]").fill("other.example.com")
     form.locator("button[type=submit]").click()
     form.locator("text=Enter the password again").wait_for()
-    form.locator("text=Turn off email").click()
-    page.wait_for_selector("#mail-badge >> text=Not set up")
+    form.locator("text=Disable email").click()
+    page.wait_for_selector("#mail-badge >> text=Not configured")
 
     organization = page.locator("form", has=page.locator("[name=organization_name]"))
     organization.locator("[name=organization_name]").fill(HTML_BREAKOUT)
-    organization.locator("text=Use the address").click()
+    # 127.0.0.1 is no use in an email that is read on another computer.
+    assert page.is_visible("#local-address") and client.main.mailer.public_url() is None
+    organization.locator("[name=public_url]").fill("http://print.lan")
     organization.locator("button[type=submit]").click()
     organization.locator(".result.success").wait_for()
-    assert client.main.mailer.public_url() == live_url
+    assert client.main.mailer.public_url() == "http://print.lan" and not page.is_visible("#local-address")
     page.set_input_files("#logo-file", TEMPLATES.parent / "static" / "logo.svg")
     page.wait_for_selector("#logo-preview")
     assert client.main.settings.logo().startswith(b"\x89PNG")
 
     dates = page.locator("form", has=page.locator("[name=time_zone]"))
+    assert dates.locator("[name=time_zone] option:checked").inner_text() == "Select your time zone"
+    assert re.fullmatch(r"1970-01-01 \d\d:00|1969-12-31 \d\d:00", page.evaluate("formatDate(0)"))
+    dates.locator("button[type=submit]").click()  # nothing has to be selected
+    dates.locator(".result.success").wait_for()
+    assert client.main.settings.get("time_zone") == ""
     dates.locator("[name=time_zone]").select_option("Asia/Tokyo")
     dates.locator("[name=date_format]").select_option("dots")
     dates.locator("button[type=submit]").click()
@@ -440,3 +448,28 @@ def test_system_settings(client, live_url, browser_page, monkeypatch):
     page.wait_for_selector(".organization >> text=<img src=x")
     assert page.evaluate("window.pwned") is None
     assert errors == []
+
+
+def test_the_server_address_starts_as_the_one_in_use(client, live_url, browser_page):
+    client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
+    page = browser_page
+    address = live_url.replace("127.0.0.1", "print.test")
+    page.goto(f"{address}/login")
+    page.fill("#login-username", "admin@example.com")
+    page.fill("#login-password", "adminpass1")
+    page.click("button[type=submit]")
+    page.click('[data-page="settings"]')
+    field = page.locator("#public-url")
+    page.wait_for_function("document.getElementById('public-url').value")
+    assert field.input_value() == address == client.main.mailer.public_url()
+    save = page.locator("form", has=field).locator("button[type=submit]")
+    result = page.locator("form", has=field).locator(".result.success")
+    for typed, saved in ("https://printers.example.com", "https://printers.example.com"), ("", address):
+        field.fill(typed)
+        save.click()
+        result.wait_for()
+        assert field.input_value() == saved == client.main.mailer.public_url()
+    client.main.settings.save({"public_url": "https://printers.example.com"})
+    page.reload()
+    page.wait_for_selector("#page-settings")
+    assert field.input_value() == client.main.mailer.public_url() == "https://printers.example.com"

@@ -40,7 +40,9 @@ app = FastAPI(title="PrintBridge (prototype)", version=__version__)
 # to a random key here means the app still works out of the box, just with
 # everyone logged out any time the process restarts.
 session_secret = os.environ.get("SESSION_SECRET_KEY") or secrets.token_hex(32)
-app.add_middleware(SessionMiddleware, secret_key=session_secret)
+# How long people stay signed in is a setting, checked in auth.get_session_user.
+# The cookie only has to last longer than that: 400 days is the most browsers allow.
+app.add_middleware(SessionMiddleware, secret_key=session_secret, max_age=400 * 24 * 3600)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
@@ -293,9 +295,9 @@ class SettingsUpdate(BaseModel):
     alerts_addresses: str = Field("", max_length=5000)  # separated by commas or spaces
     alerts_minutes: int = Field(3, ge=1, le=1440)
     password_min_length: int = Field(8, ge=8, le=64)
-    session_hours: int = 0
+    session_hours: int = 336
     time_zone: str = ""
-    date_format: str = ""
+    date_format: str = "ymd"
     update_check: bool = True
 
 
@@ -859,6 +861,9 @@ def admin_page(request: Request):
     # (treat as admin — matches the open-access behavior everywhere else)
     # or there's a real logged-in user whose role we use as-is.
     effective_role = user["role"] if user else "admin"
+    if user:
+        # Sends the cookie again, so it doesn't run out for people who are never signed out.
+        request.session["user"] = request.session["user"]
     return templates.TemplateResponse(request, "admin.html", {
         "user": user,
         "user_role": effective_role,
@@ -1086,11 +1091,11 @@ def update_settings(payload: SettingsUpdate, _user: dict = Depends(require_setti
         if new["alerts_to"] == "addresses" and not new["alerts_addresses"]:
             raise ValueError("Enter at least one email address")
         if new["session_hours"] not in settings.SESSION_HOURS:
-            raise ValueError("Choose one of the times from the list")
+            raise ValueError("Select a sign-out time from the list")
         if new["time_zone"] and new["time_zone"] not in settings.time_zones():
-            raise ValueError("Choose a time zone from the list")
-        if new["date_format"] and new["date_format"] not in settings.DATE_FORMATS:
-            raise ValueError("Choose a date format from the list")
+            raise ValueError("Select a time zone from the list")
+        if new["date_format"] not in settings.DATE_FORMATS:
+            raise ValueError("Select a date format from the list")
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     settings.save(changes)

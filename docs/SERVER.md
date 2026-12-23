@@ -86,10 +86,12 @@ there is no second email until the printer has been back online. This needs the
 1. Create an account first, if there is none. Until then the settings are locked.
 2. Find the "SMTP" settings on your email provider's help pages. Many want an
    "app password" instead of your normal one.
-3. Fill them in under **Outgoing email** and press **Save**, then **Send test**.
+3. Fill them in under **Outgoing email** and press **Save**, then **Send test email**.
    If it fails, the reason appears there.
-4. Under **Organization**, fill in this server's address, as other computers
-   open it. Reset links start with it, and are off without it.
+4. Under **Organization**, check the server address. Links in emails start with
+   it. It starts as the address an admin first opened the console with, unless
+   that was `localhost`, which other computers can't use. Reset links are off
+   while it's empty.
 
 The mail password is kept in the file `mail_password` in the data folder, which
 only the server's own user can read (on Windows, the folder's permissions decide). It isn't encrypted, because the server has
@@ -121,11 +123,15 @@ of the app. Then restart the server.
 
 - **Organization:** a name and logo for the sign-in page and emails. Anyone who
   can open the sign-in page can see them.
-- **Sign-in rules:** the shortest password allowed (8 to 64 characters, for new
-  passwords only) and when people have to sign in again.
-- **Dates and times:** one time zone and date format for everyone. Without a
-  choice, the console follows each person's browser.
-- **New versions:** once a day, when an admin has the console open, the server
+- **Sign-in and security:** the minimum password length (8 to 64 characters, for
+  new passwords only) and when people have to sign in again: 8 hours to 30 days
+  after they signed in, or never. The default is 14 days. With "Never", a browser
+  still forgets someone who hasn't opened the console for 400 days, and a restart
+  signs everyone out unless `SESSION_SECRET_KEY` is set.
+- **Date and time:** one time zone and format for everyone. The default format is
+  the international standard (ISO 8601), such as 2026-12-31 14:30. Until you
+  select a time zone, the console uses the one of each person's browser.
+- **Software updates:** once a day, when an admin has the console open, the server
   asks GitHub for the number of the newest release. It sends nothing about your
   server, and never downloads or installs anything. Without internet access
   nothing happens. You can turn it off.

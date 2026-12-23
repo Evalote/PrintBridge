@@ -43,7 +43,7 @@ def test_only_the_settings_that_are_sent_change(secured):
     {"public_url": "print.lan"}, {"public_url": "javascript:alert(1)"}, {"public_url": "http://a.lan/x y"},
     {"alerts_to": "addresses"}, {"alerts_to": "addresses", "alerts_addresses": "a@example.com, nobody"},
     {"alerts_minutes": 0}, {"password_min_length": 4}, {"session_hours": 5}, {"time_zone": "../../etc/passwd"},
-    {"date_format": "%s"}, {"organization_name": "x" * 101}])
+    {"date_format": "%s"}, {"date_format": ""}, {"session_hours": 0}, {"organization_name": "x" * 101}])
 def test_wrong_values_are_refused(secured, change):
     before = secured[0].get("/api/settings").json()
     assert secured[0].patch("/api/settings", json=change).status_code == 422
@@ -71,12 +71,39 @@ def test_people_are_signed_out_after_the_chosen_time(secured, monkeypatch):
     assert admin.get("/api/users").status_code == 200
 
 
+@pytest.mark.parametrize("hours, last_day", [(None, 14), (720, 30), (-1, 399)])
+def test_the_time_counts_from_signing_in(secured, monkeypatch, hours, last_day):
+    admin, _ = secured
+    if hours:
+        admin.patch("/api/settings", json={"session_hours": hours})
+    now = time.time()
+    clock = [now]
+    monkeypatch.setattr(admin.main.auth.time, "time", lambda: clock[0])
+    clock[0] = now + (last_day - 0.1) * 86400
+    # Opening the console sends the cookie again, but doesn't start the time over.
+    assert "Max-Age=34560000" in admin.get("/", follow_redirects=False).headers["set-cookie"]
+    assert admin.get("/api/users").status_code == 200
+    clock[0] = now + (last_day + 0.1) * 86400
+    assert admin.get("/api/users").status_code == (200 if hours == -1 else 401)
+
+
+def test_choices_that_no_longer_exist_become_the_default(client):
+    settings = client.main.settings
+    settings.save({"session_hours": 0, "date_format": "", "time_zone": "UTC"})
+    client.main.db.init_db()
+    assert (settings.get("session_hours"), settings.get("date_format"), settings.get("time_zone")) == (336, "ymd", "UTC")
+    settings.save({"session_hours": -1, "date_format": "dots"})
+    client.main.db.init_db()
+    assert (settings.get("session_hours"), settings.get("date_format")) == (-1, "dots")
+
+
 def test_sessions_from_before_this_version_end_when_a_time_is_chosen(secured):
     admin, _ = secured
     get = admin.main.auth.get_session_user
     with admin.main.db.get_db() as conn:
         user = conn.execute("SELECT * FROM users WHERE role = 'admin'").fetchone()
     session = {"id": user["id"], "stamp": user["session_stamp"]}
+    admin.patch("/api/settings", json={"session_hours": -1})
     assert get(session)
     admin.patch("/api/settings", json={"session_hours": 8})
     assert get(session) is None

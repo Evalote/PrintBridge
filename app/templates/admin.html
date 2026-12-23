@@ -505,8 +505,8 @@ function timeAgo(seconds) {
   return `<span title="${escapeAttr(formatDate(seconds))}">${text}</span>`;
 }
 
-// The time zone chosen on the System settings page. Undefined is the browser's
-// own, also if this browser doesn't know the chosen one.
+// The time zone selected on the System settings page. Undefined is the browser's
+// own: nothing is selected yet, or this browser doesn't know the selected one.
 function timeZone() {
   try {
     new Intl.DateTimeFormat('en', { timeZone: SETTINGS.time_zone || undefined });
@@ -526,9 +526,6 @@ function clockParts(date) {
 // The formats are DATE_FORMATS in app/settings.py.
 function formatDate(seconds, { time = true } = {}) {
   const date = new Date(seconds * 1000);
-  if (!SETTINGS.date_format) {
-    return time ? date.toLocaleString([], { timeZone: timeZone() }) : date.toLocaleDateString([], { timeZone: timeZone() });
-  }
   const { year, month, day, hour, minute } = clockParts(date);
   const text = { dmy: `${day}/${month}/${year}`, mdy: `${month}/${day}/${year}`,
     ymd: `${year}-${month}-${day}`, dots: `${day}.${month}.${year}` }[SETTINGS.date_format];
