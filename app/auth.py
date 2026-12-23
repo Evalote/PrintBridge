@@ -1,126 +1,34 @@
 """
-Real SSO via OpenID Connect (OIDC), using authlib — the same library a huge
-number of production Python apps use for this. Supports Google Workspace
-and Microsoft 365 (Entra ID); both are standard OIDC providers, so the same
-code path handles either one, just pointed at a different discovery URL.
+Accounts, passwords and roles.
 
-Configuration is via environment variables, so nothing about which
-providers are enabled lives in code or in the database:
+Other ways to sign in can be added from outside (see addons.py). Their accounts
+are in the same `users` table, with the method's id as the provider.
 
-  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
-      From Google Cloud Console → APIs & Services → Credentials.
-      Redirect URI to register there: <your-server-url>/auth/callback/google
-
-  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET / MICROSOFT_TENANT_ID
-      From Azure Portal → App registrations. MICROSOFT_TENANT_ID can be a
-      specific tenant ID, or "common" (the default) to allow any Microsoft
-      account. "common" only works if the app registration itself allows
-      accounts from outside your organization.
-      Redirect URI to register there: <your-server-url>/auth/callback/microsoft
-
-  SESSION_SECRET_KEY
-      Used to sign the login session cookie. Set this to a long random
-      string in production — if it's not set, a random one is generated at
-      startup, which works fine for a single instance but means everyone
-      gets logged out if the server restarts (a new key each time). For a
-      real deployment, set this explicitly so it's stable across restarts.
-
-A provider only becomes available once its client ID/secret are set — if
-they're missing, that provider's login button just doesn't show up rather
-than erroring.
+SESSION_SECRET_KEY signs the login session cookie. Set it to a long random
+string in production: if it's not set, a random one is generated at startup,
+which means everyone gets logged out when the server restarts.
 """
 
 import os
-import re
 import time
+
 import bcrypt
-from authlib.integrations.starlette_client import OAuth
+from fastapi import Request
 
+from . import addons
 from . import database as db
-
-oauth = OAuth()
-
-GOOGLE_CONFIGURED = bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
-MICROSOFT_CONFIGURED = bool(os.environ.get("MICROSOFT_CLIENT_ID") and os.environ.get("MICROSOFT_CLIENT_SECRET"))
-
-# Test hook: lets the fake local OIDC provider used for testing override
-# where Google/Microsoft's discovery documents are fetched from, without
-# needing real Google/Microsoft credentials or network access. Unset in
-# any real deployment — this only exists so this integration could be
-# exercised end-to-end against a provider I actually control for testing.
-_GOOGLE_DISCOVERY_OVERRIDE = os.environ.get("_TEST_GOOGLE_DISCOVERY_URL")
-_MICROSOFT_DISCOVERY_OVERRIDE = os.environ.get("_TEST_MICROSOFT_DISCOVERY_URL")
-
-if GOOGLE_CONFIGURED:
-    oauth.register(
-        name="google",
-        client_id=os.environ["GOOGLE_CLIENT_ID"],
-        client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
-        server_metadata_url=_GOOGLE_DISCOVERY_OVERRIDE or "https://accounts.google.com/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid email profile"},
-    )
-
-if MICROSOFT_CONFIGURED:
-    tenant = os.environ.get("MICROSOFT_TENANT_ID", "").strip() or "common"
-    oauth.register(
-        name="microsoft",
-        client_id=os.environ["MICROSOFT_CLIENT_ID"],
-        client_secret=os.environ["MICROSOFT_CLIENT_SECRET"],
-        server_metadata_url=_MICROSOFT_DISCOVERY_OVERRIDE or f"https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid email profile"},
-    )
-
-
-_TENANT_ID_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
-
-
-async def id_token_claims_options(client) -> dict | None:
-    """Extra ID token checks for providers that serve many tenants from one
-    address, or None to use authlib's own check (an exact issuer match).
-
-    Microsoft's "common" and "organizations" addresses publish the issuer as a
-    template, https://login.microsoftonline.com/{tenantid}/v2.0, while each
-    token names the person's own tenant. Microsoft's rules for that case: the
-    token's `tid` must be a tenant ID, `iss` must be the template filled in with
-    it, and the signing key must be allowed to sign for that issuer.
-    https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens
-    """
-    metadata = await client.load_server_metadata()
-    template = metadata.get("issuer", "")
-    if "{tenantid}" not in template:
-        return None
-
-    def issuer_is_valid(claims, issuer) -> bool:
-        tenant_id = claims.get("tid")
-        if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
-            return False
-        if issuer != template.replace("{tenantid}", tenant_id):
-            return False
-        # Read the keys now, not earlier: authlib fetches them while checking
-        # the signature, just before it calls this.
-        keys = client.server_metadata.get("jwks", {}).get("keys", [])
-        key = next((k for k in keys if k.get("kid") == claims.header.get("kid")), None)
-        if key is None:
-            return False
-        return key.get("issuer", template).replace("{tenantid}", tenant_id) == issuer
-
-    return {
-        "iss": {"essential": True, "validate": issuer_is_valid},
-        "aud": {"essential": True, "value": client.client_id},
-    }
-
-
-class EmailAlreadyUsed(ValueError):
-    """Someone signed in with SSO, but another account has that email."""
 
 
 def configured_providers() -> list[str]:
-    providers = []
-    if GOOGLE_CONFIGURED:
-        providers.append("google")
-    if MICROSOFT_CONFIGURED:
-        providers.append("microsoft")
-    return providers
+    return [method.id for method in addons.sign_in_methods]
+
+
+def unused_sso_settings() -> bool:
+    """True if this server is set up for Google or Microsoft sign-in, which was
+    built in until version 0.1.0, but no add-on provides it now."""
+    return not addons.sign_in_methods and any(
+        os.environ.get(f"{name}_CLIENT_ID") and os.environ.get(f"{name}_CLIENT_SECRET")
+        for name in ("GOOGLE", "MICROSOFT"))
 
 
 def any_user_exists() -> bool:
@@ -148,71 +56,44 @@ def get_user(user_id: int) -> dict | None:
         return dict(row) if row else None
 
 
-def upsert_user_from_claims(provider: str, claims: dict) -> dict:
-    """
-    Called after a successful OIDC login with the verified ID token claims.
-    Creates the user on first login, updates their info on every login
-    after that (name/picture can change provider-side), and returns the
-    user row to store in the session.
+def start_session(request: Request, user: dict):
+    request.session["user"] = {
+        key: user[key] for key in ("id", "email", "name", "picture", "provider", "role")
+    }
 
-    Role assignment: the very first account this server ever sees — SSO or
-    local — becomes admin, since otherwise nobody would have the ability to
-    promote anyone else. Every SSO account after that starts as a regular
-    user by default; someone with an existing account has to promote them
-    from the Users tab. This matters because SSO accounts are created
-    automatically on first login with no explicit "create account" step —
-    without this, anyone in an allowed org who simply signs in would get
-    full admin access, which isn't a safe default.
 
-    Raises EmailAlreadyUsed if a different account has this email. The two are
-    never joined automatically: a provider's email claim isn't proof of who
-    someone is (Microsoft says not to rely on it), so joining them could hand
-    an admin account to whoever can put that address on their own account.
-    """
-    email = claims.get("email")
-    if not email:
-        raise ValueError("Provider didn't return an email claim")
+def can_sign_in(user: dict) -> bool:
+    """False for an account whose sign-in method isn't on this server any more."""
+    if user["provider"] == "local":
+        return bool(user["password_hash"])
+    return user["provider"] in configured_providers()
 
-    name = claims.get("name", email)
-    picture = claims.get("picture")
-    subject = claims["sub"]
-    org_domain = email.split("@", 1)[-1] if "@" in email else None
-    now = time.time()
 
+def nobody_can_manage() -> bool:
+    """True if sign-in is required, but no admin has a way to sign in. The
+    person who runs the server can fix that with set_local_admin."""
+    if configured_providers() or not any_auth_configured():
+        return False
     with db.get_db() as conn:
-        existing = conn.execute(
-            "SELECT * FROM users WHERE provider = ? AND provider_subject = ?",
-            (provider, subject),
-        ).fetchone()
-
-        if existing:
-            conn.execute(
-                "UPDATE users SET name = ?, picture = ?, last_login_at = ? WHERE id = ?",
-                (name, picture, now, existing["id"]),
-            )
-            user_id = existing["id"]
-        else:
-            if conn.execute("SELECT 1 FROM users WHERE lower(email) = lower(?)", (email,)).fetchone():
-                raise EmailAlreadyUsed("Another account already uses this email")
-
-            is_first_ever = not any_user_exists()
-            role = "admin" if is_first_ever else "user"
-            cur = conn.execute(
-                """INSERT INTO users (email, name, picture, provider, provider_subject, role, org_domain, created_at, last_login_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (email, name, picture, provider, subject, role, org_domain, now, now),
-            )
-            user_id = cur.lastrowid
-
-        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return dict(user)
+        admins = conn.execute("SELECT * FROM users WHERE role = 'admin'").fetchall()
+        return not any(can_sign_in(admin) for admin in admins)
 
 
-# ---------- Local accounts (non-SSO fallback) ----------
-# Stored in the same `users` table as SSO logins, using provider="local"
-# and the email itself as the provider_subject — this reuses the same
-# session/require_login machinery SSO already has, rather than building a
-# parallel system.
+def check_admin_remains(conn, user):
+    """Raise ValueError if `user` is the last admin, or the last one who can
+    still sign in. Without them everyone would be locked out of account
+    management, with no way back from the console."""
+    if user["role"] != "admin":
+        return
+    others = conn.execute("SELECT * FROM users WHERE role = 'admin' AND id != ?", (user["id"],)).fetchall()
+    if not others:
+        raise ValueError("Can't remove the last admin — promote someone else first")
+    if can_sign_in(user) and not any(can_sign_in(other) for other in others):
+        raise ValueError("Can't remove the last admin who can sign in — promote someone with a local account first")
+
+
+# ---------- Local accounts ----------
+# Stored with provider="local" and the email itself as the provider_subject.
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
@@ -256,6 +137,26 @@ def create_local_user(email: str, name: str, password: str, role: str = "user") 
         return dict(user)
 
 
+def set_local_admin(email: str, password: str) -> str:
+    """Give this email a local admin account with this password, whatever it had
+    before. Only for the person who runs the server (serve.py --set-admin): it
+    is the way back in when no admin can sign in. Returns what was done."""
+    email = email.strip().lower()
+    with db.get_db() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE lower(email) = ? ORDER BY provider = 'local' DESC", (email,)).fetchone()
+        if existing:
+            if len(password) < 8:
+                raise ValueError("Password must be at least 8 characters")
+            conn.execute(
+                """UPDATE users SET provider = 'local', provider_subject = ?, email = ?, password_hash = ?,
+                   role = 'admin' WHERE id = ?""",
+                (email, email, hash_password(password), existing["id"]))
+            return f"{email} is an admin and signs in with the new password."
+    create_local_user(email, "", password, "admin")
+    return f"Created the admin account {email}."
+
+
 def set_user_role(user_id: int, role: str) -> dict:
     if role not in ("admin", "user"):
         raise ValueError("Role must be 'admin' or 'user'")
@@ -265,15 +166,8 @@ def set_user_role(user_id: int, role: str) -> dict:
         if not existing:
             raise ValueError("User not found")
 
-        # Refuse to demote the last remaining admin — that would lock
-        # everyone out of account management with no way back in short of
-        # editing the database directly.
-        if existing["role"] == "admin" and role != "admin":
-            admin_count = conn.execute(
-                "SELECT COUNT(*) AS c FROM users WHERE role = 'admin'"
-            ).fetchone()["c"]
-            if admin_count <= 1:
-                raise ValueError("Can't remove the last admin — promote someone else first")
+        if role != "admin":
+            check_admin_remains(conn, existing)
 
         conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -297,8 +191,7 @@ def verify_local_login(email: str, password: str) -> dict | None:
 
 
 def any_auth_configured() -> bool:
-    """Login should be required once ANY auth method is set up — an SSO
-    provider configured via env vars, OR any account in the database. SSO
-    accounts count too: otherwise a server used only with SSO would open up to
-    everyone the moment its SSO settings went missing."""
-    return bool(configured_providers()) or any_user_exists()
+    """Login is required once there is any way to sign in or any account. That
+    includes accounts and settings of a sign-in method that is gone: otherwise a
+    server used only with that method would open up to everyone."""
+    return bool(configured_providers()) or unused_sso_settings() or any_user_exists()

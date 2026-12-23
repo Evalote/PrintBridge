@@ -2,7 +2,7 @@
 
 Open-source, DirectPrint.io-style print management. A server hosts printers + permanent
 6-char quick codes; a client **agent** redeems a code and installs the printer on the
-device; admins manage everything in a web console with SSO + local accounts + roles.
+device; admins manage everything in a web console with local accounts + roles.
 Explain commands for newcomers, prefer one-word entry points
 (`make test`), and send copy-paste-safe files rather than long multi-line blocks.
 
@@ -12,26 +12,26 @@ Explain commands for newcomers, prefer one-word entry points
 - Tests must stay green before any commit. Add a regression test with every bug fix.
 
 ## Layout
-- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` OIDC + local users + roles
+- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
 - `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/rate_limit.py` failed-attempt limits
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
 - `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers
-- `tests/` pytest suite incl. `fake_oidc.py` (local OIDC provider) · `Dockerfile`, `.github/workflows/`
+- `tests/` pytest suite · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
 - `/api/pair`, `/api/client/info`, `/device`, `/login`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
 - `POST /api/print-jobs` and `GET /api/agent/drivers/{id}` need the computer's own key (`require_device`). `/api/pair` gives it out once and only its hash is stored: never return `key_hash`, and use `require_device` for any other agent route.
-- Login is enforced only once an auth method exists (SSO env vars OR ≥1 user row, SSO accounts included); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin.
-- Never return `password_hash`. Secrets (`*_CLIENT_SECRET`, `SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
+- Login is enforced only once an auth method exists (a sign-in add-on OR ≥1 user row of any provider OR leftover SSO env vars from 0.1.0); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin, or the last one who can still sign in (`check_admin_remains`). `serve.py --set-admin` is the way back in.
+- Never return `password_hash`. Secrets (`SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision).
 - Two printers can't have names that become the same queue name on a computer (`queue_name` in `app/main.py` must match the agent's `sanitize_queue_name`).
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
-- SSO never joins or takes over an account with the same email (`EmailAlreadyUsed`): the email claim isn't proof of identity.
+- Google/Microsoft sign-in is not in this repository (owner's decision, 2026-12): it lives in a private add-on and is parked. Don't add it back or advertise it here. `app/addons.py`, `auth.start_session` and the `users` table are what the add-on relies on; keep them working. An add-on must never join accounts by email: an email claim isn't proof of identity.
 - Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
 - `__version__` is in both `app/__init__.py` and the agent; keep them equal. Running the Downloads workflow with "Create a draft release" ticked makes a draft; publishing it is the owner's decision (`docs/RELEASING.md`).
@@ -44,4 +44,4 @@ Explain commands for newcomers, prefer one-word entry points
 - Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
 
 ## More
-`docs/RELEASING.md` (versions, downloads) · `docs/DOWNLOADS.md` (also the release notes) · `docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `SSO_SETUP.md` · `TRUENAS.md`
+`docs/RELEASING.md` (versions, downloads) · `docs/DOWNLOADS.md` (also the release notes) · `docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `TRUENAS.md`

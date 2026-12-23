@@ -17,8 +17,8 @@ python agent/printbridge_desktop.py
 ```
 
 - **First start:** type the server's address. It is remembered for this user.
-- **Every start:** sign in with a PrintBridge account, or with Google or Microsoft
-  if the server offers it. That opens your browser. Closing the app signs you
+- **Every start:** sign in with a PrintBridge account. If the server has an add-on
+  with another way to sign in, the app offers that too. Closing the app signs you
   out. A server without accounts needs no sign-in.
 - **Your printers:** the PrintBridge printers on this computer, also ones added with
   the command line client.

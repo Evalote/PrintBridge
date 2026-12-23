@@ -12,14 +12,15 @@
     <div class="alert" role="alert">{% if error == "email_already_used" %}Another PrintBridge account already uses this email. Sign in the way you did before, or ask an admin to remove that account first.{% elif error == "invalid_id_token" %}PrintBridge couldn't verify the reply from the sign-in provider. Try again. If it keeps happening, ask an admin to check the server log.{% else %}Sign-in didn't complete ({{ error }}). This usually just means the link expired — try again.{% endif %}</div>
     {% endif %}
 
-    {% if providers %}
+    {% if nobody_can_manage %}
+    <div class="alert" role="alert">No admin can sign in to this server at the moment. If it used Google or Microsoft sign-in, that isn't part of this version. The person who runs the server can set a password for an admin: see <strong>If no admin can sign in</strong> in PrintBridge's <a href="https://github.com/Evalote/PrintBridge#if-no-admin-can-sign-in" target="_blank" rel="noopener">README</a>.</div>
+    {% endif %}
+
+    {% if sign_in_methods %}
     <div class="form">
-      {% if "google" in providers %}
-      <a class="button secondary" href="/auth/login/google">{{ ui.icon("brand-google") }} Sign in with Google</a>
-      {% endif %}
-      {% if "microsoft" in providers %}
-      <a class="button secondary" href="/auth/login/microsoft">{{ ui.icon("brand-windows") }} Sign in with Microsoft</a>
-      {% endif %}
+      {% for method in sign_in_methods %}
+      <a class="button secondary" href="/auth/login/{{ method.id }}">{{ ui.icon(method.icon) }} Sign in with {{ method.name }}</a>
+      {% endfor %}
     </div>
     <div class="divider">or</div>
     {% endif %}

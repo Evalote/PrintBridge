@@ -1,4 +1,4 @@
-"""Names shown in the console come from outside (an SSO display name, an
+"""Names shown in the console come from outside (a sign-in add-on, an
 uploaded file's name), so they must never run as script in an admin's browser.
 
 The first test needs no browser and always runs. The others click through the
@@ -59,9 +59,8 @@ def browser_page():
 @pytest.mark.parametrize("name", [JS_BREAKOUT, HTML_BREAKOUT])
 def test_crafted_user_name_does_not_run_on_delete_or_role_change(client, live_url, browser_page, name):
     client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
-    # The same path a Google/Microsoft sign-in takes: the name is whatever
-    # that person has set in their own profile.
-    client.main.auth.upsert_user_from_claims("google", {"sub": "1", "email": "eve@example.com", "name": name})
+    # With a sign-in add-on, the name is whatever that person has set elsewhere.
+    client.main.auth.create_local_user("eve@example.com", name, "evepass12")
 
     page = browser_page
     prompts = []

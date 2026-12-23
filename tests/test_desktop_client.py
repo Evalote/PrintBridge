@@ -5,17 +5,13 @@ skipped without them:
 """
 import contextlib
 import gc
-import hashlib
+import http.server
 import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
-import httpx
 import pytest
-
-from fake_oidc import FakeOIDC
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent"))
 import desktop_client as desktop  # noqa: E402
@@ -84,14 +80,17 @@ def test_settings_are_remembered_and_survive_a_broken_file():
 
 
 def test_other_websites_and_dead_addresses_are_told_apart():
-    other = FakeOIDC().start()
+    other = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+    address = f"http://127.0.0.1:{other.server_port}"
+    threading.Thread(target=other.serve_forever, daemon=True).start()
     try:
         with pytest.raises(desktop.ClientError, match="not a PrintBridge server"):
-            desktop.connect(other.base)
+            desktop.connect(address)
     finally:
-        other.stop()
+        other.shutdown()
+        other.server_close()
     with pytest.raises(desktop.ClientError, match="can't be reached"):
-        desktop.connect(other.base)
+        desktop.connect(address)
 
 
 # ---------- Signing in ----------
@@ -123,106 +122,6 @@ def test_new_server_without_accounts_needs_no_sign_in(live_url):
     server = desktop.connect(live_url)
     assert not server.login_required
     assert server.printers() == []
-
-
-@pytest.fixture
-def oidc():
-    provider = FakeOIDC().start()
-    yield provider
-    provider.stop()
-
-
-@pytest.fixture
-def client(request, make_client):
-    """Google sign-in is only set up for tests that ask for the fake provider."""
-    if "oidc" not in request.fixturenames:
-        return make_client()
-    provider = request.getfixturevalue("oidc")
-    return make_client(env={
-        "GOOGLE_CLIENT_ID": provider.client_id, "GOOGLE_CLIENT_SECRET": provider.client_secret,
-        "_TEST_GOOGLE_DISCOVERY_URL": provider.discovery_url})
-
-
-def test_sign_in_through_the_browser(oidc, live_url):
-    server = desktop.connect(live_url)
-    assert server.providers == ["google"]
-    pages = []
-
-    def browser(url):
-        port = parse_qs(urlsplit(url).query)["port"][0]
-        # Another web page guessing at the app's address must not end the sign-in.
-        httpx.get(f"http://127.0.0.1:{port}/?code=wrong")
-
-        def visit():
-            with httpx.Client(follow_redirects=True) as visitor:
-                pages.append(visitor.get(url).text)
-                pages.append(visitor.get(f"{live_url}/api/client/me").status_code)
-        threading.Thread(target=visit).start()
-
-    assert desktop.BrowserSignIn(server, "google").run(timeout=20, open_browser=browser)
-    assert server.person() == "SSO User"
-    deadline = time.time() + 5
-    while len(pages) < 2 and time.time() < deadline:
-        time.sleep(0.05)
-    assert "close this tab" in pages[0]
-    assert pages[1] == 401  # only the app is signed in, not the browser
-
-
-def test_browser_sign_in_can_be_cancelled_or_run_out(oidc, live_url):
-    server = desktop.connect(live_url)
-    sign_in = desktop.BrowserSignIn(server, "google")
-    assert sign_in.run(open_browser=lambda url: sign_in.cancel()) is False
-    with pytest.raises(desktop.ClientError, match="in time"):
-        desktop.BrowserSignIn(server, "google").run(timeout=0.1, open_browser=lambda url: None)
-
-
-def _desktop_code(client, secret):
-    challenge = hashlib.sha256(secret.encode()).hexdigest()
-    to_provider = client.get(f"/auth/desktop/google?port=5000&challenge={challenge}", follow_redirects=False)
-    assert "prompt=select_account" in to_provider.headers["location"]
-    back = httpx.get(to_provider.headers["location"], follow_redirects=False)
-    to_app = client.get(back.headers["location"], follow_redirects=False).headers["location"]
-    assert to_app.startswith("http://127.0.0.1:5000/?code=")
-    return to_app.split("code=")[1]
-
-
-def test_a_code_works_once_and_only_with_its_secret(oidc, client):
-    def redeem(code, verifier):
-        return client.post("/auth/desktop-session", json={"code": code, "verifier": verifier}).status_code
-
-    code = _desktop_code(client, "secret")
-    assert redeem(code, "guess") == 401
-    assert redeem(code, "secret") == 401  # used up by the wrong guess
-    code = _desktop_code(client, "secret")
-    assert client.get("/api/client/me").status_code == 401
-    assert redeem(code, "secret") == 200
-    assert redeem(code, "secret") == 401
-
-
-def test_codes_expire():
-    from app.desktop_login import LIFETIME, OneTimeCodes
-    now = [0.0]
-    codes = OneTimeCodes(clock=lambda: now[0])
-    challenge = hashlib.sha256(b"s").hexdigest()
-    code = codes.issue(7, challenge)
-    now[0] = LIFETIME - 1
-    assert codes.redeem(code, "s") == 7
-    code = codes.issue(7, challenge)
-    now[0] += LIFETIME
-    assert codes.redeem(code, "s") is None
-
-
-def test_abandoned_desktop_sign_in_doesnt_affect_the_console(oidc, client):
-    client.get(f"/auth/desktop/google?port=5000&challenge={'a' * 64}", follow_redirects=False)
-    to_provider = client.get("/auth/login/google", follow_redirects=False).headers["location"]
-    back = httpx.get(to_provider, follow_redirects=False).headers["location"]
-    assert client.get(back, follow_redirects=False).headers["location"] == "/"
-
-
-@pytest.mark.parametrize("query", ["port=80&challenge=" + "a" * 64, "port=5000&challenge=x",
-                                   "port=5000@evil.example&challenge=" + "a" * 64, ""])
-def test_desktop_sign_in_only_returns_to_this_computer(oidc, client, query):
-    assert client.get(f"/auth/desktop/google?{query}", follow_redirects=False).status_code == 422
 
 
 # ---------- Printers ----------

@@ -3,7 +3,7 @@
 ## What it is / why
 Printing across mixed environments is painful. PrintBridge = a self-hosted server + client agent so
 users add the right printers in seconds with a short code, admins control printers/drivers/users centrally,
-sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open source.
+sign-in with local accounts. Goal: open source.
 
 ## Progress (chronological)
 1. React mockup → runnable FastAPI + SQLite backend, admin pages, device-pairing page.
@@ -12,20 +12,19 @@ sign-in via Google Workspace / Microsoft 365 SSO or local accounts. Goal: open s
 4. Drivers: upload, version detection (PPD header → PE resource → filename; manual wins), zip extraction + installer selection, assign driver to printer. Windows clients install the assigned driver since 2026-12 (`docs/VENDOR_DRIVERS.md`).
 5. Admin polish: edit/delete printers, zero-printer onboarding, real print-job tracking + dashboard stats.
 6. Deployment: Dockerfile → GitHub Actions → GHCR → TrueNAS SCALE 25.10.6 Custom App (port 8000, host-path volume at `/data`). **Confirmed then; agent on desktop → TrueNAS worked.** That TrueNAS box was retired in December 2026; testing moved to the VM in `docs/TEST_VM.md`.
-7. SSO (authlib OIDC, env-var configured), local accounts (bcrypt), separate Google/Microsoft/Users tabs, admin/user roles.
-8. Automated pytest suite + fake OIDC provider, VM/E2E scaffolding, and the fixes below. The only GitHub Actions workflow publishes the Docker image; tests don't run in CI yet.
+7. Google/Microsoft SSO, local accounts (bcrypt), admin/user roles. SSO moved out after 0.1.0, into an add-on that is parked (`app/addons.py` is where add-ons plug in).
+8. Automated pytest suite, VM/E2E scaffolding, and the fixes below. The only GitHub Actions workflow publishes the Docker image; tests don't run in CI yet.
 
 ## Security and upgrade fixes
 - **Path traversal** in driver upload filename (wrote outside uploads dir). Tested.
 - **Agent RCE vector**: Windows install interpolated a server-supplied host into elevated PowerShell → now validated. Tested.
-- SSO callback fallback called `parse_id_token` with wrong args (crash) → now fails closed. This exact path has no test.
 - **DB migration**: old databases missing newer columns would crash after an image update → `_add_missing_columns`. Tested.
 
 ## Verification status — be honest about this
 | Area | Status |
 |---|---|
 | API CRUD, pairing, jobs, drivers, auth matrix, roles, last-admin guard | ✅ automated (`make test`) |
-| OIDC flow | ✅ against local fake provider only. ❌ real Google/Microsoft never tested. Microsoft without a tenant ID (`common`) is tested the same way |
+| Add-ons, and servers that used SSO in 0.1.0 | ✅ `tests/test_addons.py` |
 | Linux agent vs real CUPS | ✅ manually earlier; ❌ not yet automated (`scripts/e2e_cups.sh` unrun) |
 | Windows install | ✅ confirmed manually; ❌ not automated |
 | Windows job reader (event 307) | ✅ in `windows-driver.yml` (Windows Server) |

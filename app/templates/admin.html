@@ -11,8 +11,8 @@
         {% set pages = [("dashboard", "layout-grid", "Dashboard"), ("printers", "printer", "Printers"),
                         ("drivers", "file-text", "Drivers"), ("devices", "devices", "Devices")] %}
         {% if user_role == 'admin' %}
-        {% set pages = pages + [("google", "brand-google", "Google Workspace"),
-                                ("microsoft", "brand-windows", "Microsoft 365"), ("local-users", "users", "Users")] %}
+        {% for method in sign_in_methods %}{% set _ = pages.append((method.id, method.icon, method.product)) %}{% endfor %}
+        {% set _ = pages.append(("local-users", "users", "Users")) %}
         {% endif %}
         {% for id, icon, label in pages %}
         <button class="nav-item{{ ' active' if loop.first }}" data-page="{{ id }}" onclick="showPage('{{ id }}')">{{ ui.icon(icon) }} {{ label }}</button>
@@ -103,9 +103,10 @@
             <div class="card">
               <div class="card-header"><h3>{{ ui.icon("shield-check") }} Sign-in and clients</h3></div>
               <div class="status-list">
-                {% for id, icon, label in [("google", "brand-google", "Google Workspace"), ("microsoft", "brand-windows", "Microsoft 365")] %}
-                <div><span>{{ ui.icon(icon) }}{{ label }}</span>
-                  {% if id in providers %}<span class="badge online"><span class="dot"></span>Configured</span>{% else %}<span class="muted">Not configured</span>{% endif %}</div>
+                <div><span>{{ ui.icon("users") }}PrintBridge accounts</span>
+                  {% if user %}<span class="badge online"><span class="dot"></span>Sign-in required</span>{% else %}<span class="muted">None yet</span>{% endif %}</div>
+                {% for method in sign_in_methods %}
+                <div><span>{{ ui.icon(method.icon) }}{{ method.product }}</span><span class="badge online"><span class="dot"></span>Configured</span></div>
                 {% endfor %}
                 <div><span>{{ ui.icon("device-desktop") }}Computers with access</span><span id="active-devices">—</span></div>
               </div>
@@ -250,14 +251,7 @@
       </section>
 
       {% if user_role == 'admin' %}
-      <!-- Google Workspace, Microsoft 365 -->
-      {% set google_setup %}Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Google Cloud OAuth
-        app and the exact environment variables to set (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code>).{% endset %}
-      {% set microsoft_setup %}Not set up yet. See <code>SSO_SETUP.md</code> for how to register a free Azure app
-        registration and the exact environment variables to set (<code>MICROSOFT_CLIENT_ID</code> /
-        <code>MICROSOFT_CLIENT_SECRET</code> / <code>MICROSOFT_TENANT_ID</code>).{% endset %}
-      {{ ui.sso_page("google", "Google Workspace", "brand-google", "google" in providers, google_setup) }}
-      {{ ui.sso_page("microsoft", "Microsoft 365", "brand-windows", "microsoft" in providers, microsoft_setup) }}
+      {% for method in sign_in_methods %}{{ ui.sign_in_method_page(method) }}{% endfor %}
 
       <!-- Local users -->
       <section class="page-section" id="page-local-users">
@@ -286,8 +280,7 @@
               <button onclick="createLocalUser()">{{ ui.icon("user-plus") }} Create account</button>
               <p class="error" id="lu-error" style="margin:0" role="alert" hidden></p>
             </div>
-            <p class="hint">Works without Google or Microsoft sign-in.
-            {% if not user %}Creating the first account turns on login for this console, which is open to everyone right now.{% endif %}</p>
+            {% if not user %}<p class="hint">Creating the first account turns on login for this console, which is open to everyone right now.</p>{% endif %}
           </div>
         </div>
       </section>
@@ -298,6 +291,10 @@
   </div>
 
 <script>
+const SIGN_IN_METHODS = {};
+{% for method in sign_in_methods %}
+SIGN_IN_METHODS[{{ method.id | tojson }}] = {{ method.name | tojson }};
+{% endfor %}
 const PAGE_TITLES = Object.fromEntries(
   [...document.querySelectorAll('.nav-item')].map(el => [el.dataset.page, el.textContent.trim()]));
 
@@ -703,9 +700,11 @@ function renderDevices(auto) {
 
 function renderUsers(auto) {
   const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
-  const providerLabel = p => ({google: 'Google', microsoft: 'Microsoft', local: 'Local account'}[p] || escapeHtml(p));
+  // An account from a method this server doesn't have (any more) can't sign in.
+  const providerLabel = p => p === 'local' ? 'Local account' : p in SIGN_IN_METHODS ? escapeHtml(SIGN_IN_METHODS[p])
+    : `<span style="text-transform:capitalize">${escapeHtml(p)}</span><div class="note">Not available on this server</div>`;
 
-  for (const [provider, name] of [['google', 'Google'], ['microsoft', 'Microsoft']]) {
+  for (const [provider, name] of Object.entries(SIGN_IN_METHODS)) {
     setRows(`${provider}-users-table`, usersCache.filter(u => u.provider === provider).map(u => `
       <tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td class="muted">${lastLogin(u)}</td></tr>`).join('')
       || emptyRow(3, `No one has signed in with ${name} yet`), auto);
