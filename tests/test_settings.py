@@ -97,7 +97,8 @@ def test_organization_on_the_sign_in_page(secured):
     assert "/branding/" not in anyone.get("/login").text
 
 
-@pytest.mark.parametrize("data, status", [(b"<svg onload=alert(1)>", 422), (PNG + b"x" * 1_000_000, 413)])
+@pytest.mark.parametrize("data, status", [(b"<svg onload=alert(1)>", 422), (PNG + b"x" * 1_000_000, 413)],
+                         ids=["svg", "too large"])  # otherwise the whole file becomes the test's name
 def test_other_files_are_not_a_logo(secured, data, status):
     assert secured[0].put("/api/settings/logo", files={"file": data}).status_code == status
 
