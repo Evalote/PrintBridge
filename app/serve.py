@@ -4,6 +4,7 @@ downloadable server program runs; `python -m app.serve` does the same.
 """
 
 import argparse
+import getpass
 import os
 import sys
 import threading
@@ -35,12 +36,29 @@ def owns_console() -> bool:
     return ctypes.windll.kernel32.GetConsoleProcessList((ctypes.c_uint * 4)(), 4) <= 2
 
 
+def set_admin(email: str) -> str | None:
+    """Ask for a password and store it. Returns an error message, or None."""
+    from . import auth, database
+
+    database.init_db()
+    print(f"Data folder: {database.DATA_DIR.resolve()}")
+    password = getpass.getpass(f"New password for {email}: ")
+    if getpass.getpass("The same password again: ") != password:
+        return "The passwords aren't the same. Nothing was changed."
+    try:
+        print(auth.set_local_admin(email, password))
+    except ValueError as e:
+        return f"{e}. Nothing was changed."
+
+
 def main():
     parser = argparse.ArgumentParser(prog="printbridge-server", description="PrintBridge server")
     parser.add_argument("--host", default="0.0.0.0", help="Address to listen on (default: every network interface)")
     parser.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000)")
     parser.add_argument("--data-dir", help="Folder for the database and uploads (default: PRINTBRIDGE_DATA_DIR)")
     parser.add_argument("--forwarded-allow-ips", help="Address of your reverse proxy, if you use one")
+    parser.add_argument("--set-admin", metavar="EMAIL",
+                        help="Give this email an admin account, or a new password if it has one, then stop")
     parser.add_argument("--version", action="version", version=f"PrintBridge server {__version__}")
     args = parser.parse_args()
 
@@ -49,6 +67,9 @@ def main():
         os.environ["PRINTBRIDGE_DATA_DIR"] = args.data_dir
     elif PACKAGED:
         os.environ.setdefault("PRINTBRIDGE_DATA_DIR", str(user_data_dir()))
+
+    if args.set_admin:
+        sys.exit(set_admin(args.set_admin))
 
     double_clicked = owns_console()
     try:

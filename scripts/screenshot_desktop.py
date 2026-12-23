@@ -16,9 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT)]
 MODE, FOLDER = sys.argv[1], Path(sys.argv[2])
 os.environ["PRINTBRIDGE_DATA_DIR"] = tempfile.mkdtemp()
-if MODE == "light":  # one of the two sets shows what a server with SSO looks like
-    for name in ("GOOGLE", "MICROSOFT"):
-        os.environ[f"{name}_CLIENT_ID"] = os.environ[f"{name}_CLIENT_SECRET"] = "made-up"
 
 import customtkinter as ctk  # noqa: E402
 import uvicorn  # noqa: E402

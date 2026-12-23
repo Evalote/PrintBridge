@@ -26,30 +26,18 @@
 <p class="hint" style="margin-top:0">To count print jobs here too, use the command line client with <code>--watch-jobs</code> and leave it running.</p>
 {% endmacro %}
 
-{% macro sso_page(id, name, brand_icon, configured, setup) %}
-<section class="page-section" id="page-{{ id }}">
-  <div class="page-header"><div><h1>{{ name }}</h1><p class="sub">Let people sign in to this console with their {{ name }} account</p></div></div>
-  <div class="split">
-    <div class="card flush">
-      <div class="card-header"><h3>People who signed in this way</h3></div>
-      <div class="table-wrap">
-      <table id="{{ id }}-users-table">
-        <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
-        <tbody></tbody>
-      </table>
-      </div>
+{% macro sign_in_method_page(method) %}
+<section class="page-section" id="page-{{ method.id }}">
+  <div class="page-header"><div><h1>{{ method.product }}</h1><p class="sub">Let people sign in to this console with their {{ method.product }} account</p></div></div>
+  <div class="card flush">
+    <div class="card-header"><h3>People who signed in this way</h3></div>
+    <div class="table-wrap">
+    <table id="{{ method.id }}-users-table">
+      <thead><tr><th>Name</th><th>Email</th><th>Last login</th></tr></thead>
+      <tbody></tbody>
+    </table>
     </div>
-    <div class="card">
-      <div class="card-header"><h3>{{ icon(brand_icon) }} Sign-in status</h3>
-        {% if configured %}<span class="badge online"><span class="dot"></span>Configured</span>
-        {% else %}<span class="badge">Not configured</span>{% endif %}
-      </div>
-      {% if configured %}
-      <p class="hint" style="margin-top:0">People can use it from the <a href="/login">login page</a>.</p>
-      {% else %}
-      <p class="hint" style="margin-top:0">{{ setup }}</p>
-      {% endif %}
-    </div>
+    <p class="hint">People can use it from the <a href="/login">login page</a>.</p>
   </div>
 </section>
 {% endmacro %}

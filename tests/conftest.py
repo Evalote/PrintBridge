@@ -1,9 +1,10 @@
 """
-Shared fixtures. PrintBridge reads its config (data dir, SSO env vars) at
+Shared fixtures. PrintBridge reads its config (data dir, add-ons) at
 import time, so every test gets a *fresh* import of the app against a temp
 data directory. That keeps tests isolated without changing app code.
 """
 import importlib
+import os
 import socket
 import sys
 import threading
@@ -12,19 +13,22 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.desktop_login",
+APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package",
                "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):
     monkeypatch.setenv("PRINTBRIDGE_DATA_DIR", str(tmp_path))
     for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MICROSOFT_CLIENT_ID",
-                "MICROSOFT_CLIENT_SECRET", "_TEST_GOOGLE_DISCOVERY_URL",
-                "_TEST_MICROSOFT_DISCOVERY_URL"):
+                "MICROSOFT_CLIENT_SECRET", "PRINTBRIDGE_ADDONS"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret-not-for-production")
     for k, v in (env or {}).items():
         monkeypatch.setenv(k, v)
+    # Add-ons import the app's modules, so they have to be fresh too.
+    addons = {name.split(".")[0] for name in os.environ.get("PRINTBRIDGE_ADDONS", "").split(",")}
+    for name in [m for m in sys.modules if m.split(".")[0] in addons]:
+        del sys.modules[name]
     # `from . import database` consults the package attribute before
     # sys.modules, so both must be cleared or tests leak into each other.
     pkg = sys.modules.get("app")
