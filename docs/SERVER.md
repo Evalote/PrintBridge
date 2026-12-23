@@ -59,15 +59,17 @@ for someone who is signed in.
 An account needs only a **username** and a **password**. An **email address** is
 optional: it is where password reset links go, and it works for signing in too.
 Accounts made before usernames existed keep signing in with their email. The
-pencil button on the Users page changes a username, name, email or password. A
-new password signs that person out everywhere else.
+pencil button on the Users page changes a username, name, email or password.
 
-To keep people signed in when the server restarts, set `SESSION_SECRET_KEY` to a
-long random value. This command makes one:
+Everyone can change their own password in the console: click your name at the
+bottom of the menu, or at the top in a narrow window. It asks for the current
+password. A new password signs that person out everywhere else.
 
-```bash
-python3 -c "import secrets; print(secrets.token_hex(32))"
-```
+People stay signed in when the server restarts. For this, the server keeps a key
+in the file `session_key` in the data folder. Someone with that file and the
+database could sign in as anyone, so keep copies of the data folder private. To
+sign everyone out at once, stop the server, delete the file and start it again.
+If you set `SESSION_SECRET_KEY`, it is used instead of the file.
 
 ## Outgoing email
 
@@ -130,8 +132,7 @@ of the app. Then restart the server.
 - **Sign-in and security:** the minimum password length (8 to 64 characters, for
   new passwords only) and when people have to sign in again: 8 hours to 30 days
   after they signed in, or never. The default is 14 days. With "Never", a browser
-  still forgets someone who hasn't opened the console for 400 days, and a restart
-  signs everyone out unless `SESSION_SECRET_KEY` is set.
+  still forgets someone who hasn't opened the console for 400 days.
 - **Date and time:** one time zone and format for everyone. The default format is
   the international standard (ISO 8601), such as 2026-12-31 14:30. Until you
   select a time zone, the console uses the one of each person's browser.
@@ -170,7 +171,7 @@ console, under [System settings](#other-system-settings).
 | Variable | Purpose |
 |---|---|
 | `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
-| `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
+| `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: a random key, kept in the file `session_key` in the data folder |
 | `PRINTBRIDGE_CHECK_SECONDS` | Seconds between checks of whether printers are online, at least 10. Default: 60. `0` turns the automatic check off |
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
 | `PRINTBRIDGE_SMTP_*`, `PRINTBRIDGE_PUBLIC_URL` | [Outgoing email](#outgoing-email). Default: off |

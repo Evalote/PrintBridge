@@ -26,6 +26,7 @@ from . import driver_upload
 from . import printer_status
 from . import auth
 from . import mailer
+from . import private_files
 from . import rate_limit
 from . import settings
 from . import updates
@@ -35,11 +36,7 @@ logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="PrintBridge (prototype)", version=__version__)
 
-# SESSION_SECRET_KEY should be set explicitly in any real deployment so
-# logins survive a server restart — see auth.py for details. Falling back
-# to a random key here means the app still works out of the box, just with
-# everyone logged out any time the process restarts.
-session_secret = os.environ.get("SESSION_SECRET_KEY") or secrets.token_hex(32)
+session_secret = private_files.session_key(db.DATA_DIR / "session_key")
 # How long people stay signed in is a setting, checked in auth.get_session_user.
 # The cookie only has to last longer than that: 400 days is the most browsers allow.
 app.add_middleware(SessionMiddleware, secret_key=session_secret, max_age=400 * 24 * 3600)
@@ -63,6 +60,8 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 # from trying a common password against many accounts.
 login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
 login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
+# Per account: whoever finds a computer left open must not guess its owner's password there.
+password_change_limiter = rate_limit.FailureLimiter(limit=10, window=300)
 pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
 # Every request for a reset email counts, so nobody's mailbox can be flooded.
 reset_address_limiter = rate_limit.FailureLimiter(limit=10, window=900)
@@ -271,6 +270,11 @@ class LocalUserUpdate(BaseModel):
     email: str | None = None
     name: str | None = None
     password: str | None = None
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class PasswordResetRequest(BaseModel):
@@ -1001,6 +1005,26 @@ def client_info():
 @app.get("/api/client/me")
 def client_me(user: dict = Depends(require_login)):
     return {"name": user["name"], "username": user["username"], "email": user["email"]}
+
+
+# ---------- API: your own account ----------
+
+@app.post("/api/account/password")
+def change_own_password(payload: PasswordChange, request: Request, user: dict = Depends(require_login)):
+    if "id" not in user:
+        raise HTTPException(status_code=409, detail="This server has no accounts yet")
+    refuse_if_limited(password_change_limiter.start(user["id"]))
+    try:
+        updated = auth.change_own_password(user["id"], payload.current_password, payload.new_password)
+    except auth.WrongPassword as e:
+        # Not 401 or 403: the console takes those to mean that the session ended.
+        raise HTTPException(status_code=422, detail=str(e))
+    except (LookupError, ValueError) as e:
+        password_change_limiter.succeeded(user["id"])  # nothing was guessed
+        raise HTTPException(status_code=422, detail=str(e))
+    password_change_limiter.succeeded(user["id"], forget_failures=True)
+    auth.start_session(request, updated)  # a new password signs out the others, not this browser
+    return {"success": True}
 
 
 # ---------- API: users ----------

@@ -4,9 +4,8 @@ Accounts, passwords and roles.
 Other ways to sign in can be added from outside (see addons.py). Their accounts
 are in the same `users` table, with the method's id as the provider.
 
-SESSION_SECRET_KEY signs the login session cookie. Set it to a long random
-string in production: if it's not set, a random one is generated at startup,
-which means everyone gets logged out when the server restarts.
+The session cookie is signed with the key in the file `session_key` in the data
+folder, or with SESSION_SECRET_KEY if that is set (see private_files.py).
 """
 
 import hashlib
@@ -55,7 +54,7 @@ def get_session_user(session_user: dict) -> dict | None:
     """Look up the account a session cookie refers to, or None if it's gone.
     The stamp must match as well as the id: it changes with the password, which
     signs out everyone who used the old one. It also tells accounts apart if the
-    database was reset but SESSION_SECRET_KEY kept."""
+    database was reset but the key that signs the cookies kept."""
     hours = settings.get("session_hours")
     # Sessions from before this setting existed don't say when they started.
     if hours != settings.NEVER and time.time() - session_user.get("at", 0) > hours * 3600:
@@ -116,6 +115,10 @@ def check_admin_remains(conn, user):
 # email). People sign in with their username or email. A username never contains
 # "@" and an email always does, so the two can't be mixed up. Accounts from
 # before usernames existed only have an email.
+
+class WrongPassword(ValueError):
+    pass
+
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
@@ -196,6 +199,23 @@ def store_password(conn, user_id: int, password: str):
     conn.execute(
         """UPDATE users SET password_hash = ?, session_stamp = ?, reset_token_hash = NULL, reset_expires_at = NULL
            WHERE id = ?""", (hash_password(password), secrets.token_hex(16), user_id))
+
+
+def change_own_password(user_id: int, current: str, new: str) -> dict:
+    """For someone who is signed in. Asks for the current password, so that
+    nobody can take over an account on a computer that was left open."""
+    with db.get_db() as conn:
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not user:
+            raise LookupError("User not found")
+        if user["provider"] != "local":
+            raise ValueError("This account's password is managed by the service it signs in with")
+        if not user["password_hash"] or not verify_password(current, user["password_hash"]):
+            raise WrongPassword("The current password is incorrect")
+        if new == current:
+            raise ValueError("The new password must be different from the current one")
+        store_password(conn, user_id, new)
+        return dict(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
 
 def update_local_user(user_id: int, changes: dict) -> dict:

@@ -378,6 +378,33 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     page.wait_for_selector("#page-dashboard.active")
 
 
+def test_a_regular_user_changes_their_own_password(client, live_url, browser_page):
+    client.main.auth.create_local_user(None, "Admin", "adminpass1", username="admin")
+    client.main.auth.create_local_user(None, HTML_BREAKOUT, "bobpass123", username="bob")
+    page = browser_page
+    page.goto(f"{live_url}/login")
+    page.fill("#login-username", "bob")
+    page.fill("#login-password", "bobpass123")
+    page.click("button[type=submit]")
+    page.click('[data-page="account"]')
+    assert page.inner_text("#crumb") == "My account"
+
+    def change(current, new, again, answer):
+        for field, value in (("current", current), ("new", new), ("again", again)):
+            page.fill(f"#own-{field}", value)
+        page.click("#password-form button")
+        page.wait_for_selector(f"#own-result >> text={answer}")
+
+    change("bobpass123", "brandnew12", "brandnew13", "The new passwords do not match.")
+    change("wrong", "brandnew12", "brandnew12", "The current password is incorrect")
+    change("bobpass123", "brandnew12", "brandnew12", "Password changed")
+    assert page.input_value("#own-current") == ""
+    page.reload()
+    page.wait_for_selector("#page-account.active")  # still signed in, on the same page
+    assert client.main.auth.verify_local_login("bob", "brandnew12")
+    assert page.evaluate("window.pwned") is None
+
+
 def test_system_settings(client, live_url, browser_page, monkeypatch):
     client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
     monkeypatch.setattr(client.main.updates, "fetch_latest", lambda: "99.0.0")

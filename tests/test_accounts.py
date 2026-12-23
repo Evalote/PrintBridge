@@ -107,6 +107,53 @@ def test_a_new_password_signs_out_other_browsers(office):
     assert office.get("/api/users").status_code == 200  # the browser that changed it stays signed in
 
 
+def _change_own(client, current, new):
+    return client.post("/api/account/password", json={"current_password": current, "new_password": new})
+
+
+def test_people_can_change_their_own_password(office):
+    bob, phone = _anyone(office), _anyone(office)
+    _login(bob, "bob", "bobpass123")
+    _login(phone, "bob", "bobpass123")
+    _ask(office, "bob")
+    for current, new in (("wrong", "brandnew12"), ("bobpass123", "short"), ("bobpass123", "bobpass123")):
+        r = _change_own(bob, current, new)
+        assert r.status_code == 422 and isinstance(r.json()["detail"], str)
+    assert phone.get("/api/printers").status_code == 200  # nothing changed yet
+    assert _change_own(bob, "bobpass123", "brandnew12").json() == {"success": True}
+    assert bob.get("/api/printers").status_code == 200  # the browser that changed it stays signed in
+    assert phone.get("/api/printers").status_code == 401
+    assert _login(_anyone(office), "bob", "bobpass123") == 401
+    assert _login(_anyone(office), "bob", "brandnew12") == 200
+    assert _login(_anyone(office), "carol", "carolpass1") == 200
+    r = office.post("/auth/password-reset", json={"token": _token(office), "password": "password1"})
+    assert r.status_code == 400  # an older reset link stops working
+
+
+def test_changing_your_own_password_needs_an_account(office):
+    assert _change_own(_anyone(office), "bobpass123", "brandnew12").status_code == 401
+
+
+def test_changing_a_password_on_an_open_server(client):
+    assert _change_own(client, "x", "brandnew12").status_code == 409
+
+
+def test_an_addon_account_has_no_password_to_change(office):
+    with office.main.db.get_db() as conn:
+        conn.execute("UPDATE users SET provider = 'google' WHERE username = 'admin'")
+    assert _change_own(office, "adminpass1", "brandnew12").status_code == 422
+    assert 'id="password-form"' not in office.get("/").text
+
+
+def test_guessing_the_current_password_is_limited(office):
+    bob = _anyone(office)
+    _login(bob, "bob", "bobpass123")
+    assert [_change_own(bob, "bobpass123", "short").status_code for _ in range(12)] == [422] * 12  # not a guess
+    assert [_change_own(bob, f"guess{i}", "brandnew12").status_code for i in range(11)] == [422] * 10 + [429]
+    assert _change_own(bob, "bobpass123", "brandnew12").status_code == 429
+    assert _change_own(office, "adminpass1", "brandnew12").status_code == 200  # other people aren't affected
+
+
 def test_secrets_never_leave_the_server(office):
     _ask(office, "bob")
     bob = _id(office, "bob")

@@ -111,6 +111,9 @@ body.centered { min-height: 100vh; display: flex; align-items: center; justify-c
 .sidebar-footer { padding: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
 .account { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); margin-bottom: 8px; }
 .account > div { min-width: 0; }
+button.account { width: 100%; justify-content: flex-start; text-align: left; color: var(--text-muted); font-size: 12px; font-weight: 400; line-height: 1.45; }
+button.account > div { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+button.account:hover, button.account.active { border-color: var(--accent); filter: none; }
 .account strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 13px; }
 .sidebar-links { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
@@ -330,7 +333,7 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
   .sidebar-nav { flex: none; flex-direction: row; flex-wrap: wrap; }
   .nav-item { width: auto; }
   .sidebar-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .account { margin: 0; padding: 0; border: none; background: none; min-width: 0; }
+  .account, button.account { width: auto; margin: 0; padding: 0; border: none; background: none; min-width: 0; }
   .sidebar-links { gap: 14px; }
   .main-content { width: 100%; }
   td select { max-width: 185px; }

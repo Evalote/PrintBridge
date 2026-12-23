@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 app/printbridge.db
 app/mail_password*
+app/session_key*
 app/uploads/*
 !app/uploads/.gitkeep
 data/
