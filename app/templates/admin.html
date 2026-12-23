@@ -21,10 +21,11 @@
       </nav>
       <div class="sidebar-footer">
         {% if user %}
-        <div class="account">
+        <button class="account" data-page="account" data-title="My account" title="My account" onclick="showPage('account')">
           <span class="avatar" aria-hidden="true">{{ (user.name or user.username or user.email or "?")[0]|upper }}</span>
           <div><strong>{{ user.name or user.username or user.email }}</strong>{{ "Administrator" if user_role == "admin" else "Regular user" }}</div>
-        </div>
+          {{ ui.icon("settings") }}
+        </button>
         {% else %}
         <div class="account">
           <span class="avatar">{{ ui.icon("alert-triangle") }}</span>
@@ -263,6 +264,42 @@
         </div>
       </section>
 
+      {% if user %}
+      <!-- My account -->
+      <section class="page-section" id="page-account">
+        <div class="page-header"><div><h1>My account</h1><p class="sub">Your account details and password</p></div></div>
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-header"><h3>{{ ui.icon("users") }} Account details</h3></div>
+            <div class="status-list">
+              <div><span class="muted">Name</span><span>{{ user.name or "—" }}</span></div>
+              <div><span class="muted">Username</span><span>{{ user.username or "—" }}</span></div>
+              <div><span class="muted">Email</span><span>{{ user.email or "—" }}</span></div>
+              <div><span class="muted">Role</span><span>{{ "Administrator" if user_role == "admin" else "Regular user" }}</span></div>
+            </div>
+            <p class="hint">{% if user_role == "admin" %}Edit these details on the <a href="#local-users">Users</a> page.{% else %}Contact an administrator to change these details.{% endif %}</p>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>{{ ui.icon("key") }} Change password</h3></div>
+            {% if user.provider == "local" %}
+            {% set shortest = settings.get("password_min_length") %}
+            <form class="form" id="password-form" onsubmit="changeOwnPassword(event)">
+              {# Tells password managers which account this is. #}
+              <input type="text" name="username" value="{{ user.username or user.email }}" autocomplete="username" readonly hidden>
+              <label class="field">Current password<input id="own-current" type="password" autocomplete="current-password" required></label>
+              <label class="field">New password<input id="own-new" type="password" placeholder="At least {{ shortest }} characters" minlength="{{ shortest }}" autocomplete="new-password" required></label>
+              <label class="field">Confirm new password<input id="own-again" type="password" autocomplete="new-password" required></label>
+              <p class="hint">You stay signed in here. All other browsers and apps are signed out.</p>
+              <div class="row"><button type="submit">Change password</button><span class="result" id="own-result" role="status" hidden></span></div>
+            </form>
+            {% else %}
+            <p class="muted" style="margin:0">Your password is managed by the service you sign in with.</p>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+      {% endif %}
+
       {% if user_role == 'admin' %}
       {% for method in sign_in_methods %}{{ ui.sign_in_method_page(method) }}{% endfor %}
 
@@ -317,12 +354,12 @@ const SIGN_IN_METHODS = {};
 SIGN_IN_METHODS[{{ method.id | tojson }}] = {{ method.name | tojson }};
 {% endfor %}
 const PAGE_TITLES = Object.fromEntries(
-  [...document.querySelectorAll('.nav-item')].map(el => [el.dataset.page, el.textContent.trim()]));
+  [...document.querySelectorAll('[data-page]')].map(el => [el.dataset.page, el.dataset.title || el.textContent.trim()]));
 
 function showPage(page) {
   if (!(page in PAGE_TITLES)) page = 'dashboard';
   document.querySelectorAll('.page-section').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
-  document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  document.querySelectorAll('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page));
   document.getElementById('crumb').textContent = PAGE_TITLES[page];
   // Keeps the page in the address, so reloading stays on it and Back works.
   if (location.hash.slice(1) !== page) location.hash = page;
@@ -871,6 +908,35 @@ async function createLocalUser() {
   document.getElementById('lu-password').value = '';
   document.getElementById('lu-role').value = 'user';
   refreshAll();
+}
+
+async function changeOwnPassword(e) {
+  e.preventDefault();
+  const form = e.target;
+  const button = form.querySelector('button');
+  const result = document.getElementById('own-result');
+  const finish = (ok, text) => {
+    result.className = `result ${ok ? 'success' : 'error'}`;
+    result.textContent = text;
+    result.hidden = false;
+  };
+  result.hidden = true;
+  if (fieldValue('own-new') !== fieldValue('own-again')) return finish(false, 'The new passwords do not match.');
+  button.disabled = true;
+  try {
+    const res = await fetch('/api/account/password', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({current_password: fieldValue('own-current'), new_password: fieldValue('own-new')})
+    });
+    const answer = await res.json().catch(() => ({}));
+    if (res.ok) form.reset();
+    finish(res.ok, res.ok ? 'Password changed'
+      : typeof answer.detail === 'string' ? answer.detail : 'The request could not be completed. Try again.');
+  } catch (error) {
+    finish(false, 'The server could not be reached.');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function editUser(id) {

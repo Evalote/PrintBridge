@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from jinja2 import Environment, FileSystemLoader
 
 from . import database as db
+from . import private_files
 from . import settings
 
 TIMEOUT = 15
@@ -69,19 +70,7 @@ def _config() -> dict | None:
 # ---------- Settings from the console ----------
 
 def _saved_password() -> str | None:
-    try:
-        return PASSWORD_FILE.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-
-
-def _save_password(password: str):
-    new = PASSWORD_FILE.with_name(PASSWORD_FILE.name + ".new")
-    new.unlink(missing_ok=True)
-    # Private from the start, not only after a chmod.
-    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="") as f:
-        f.write(password)
-    os.replace(new, PASSWORD_FILE)
+    return private_files.read(PASSWORD_FILE)
 
 
 def save_config(host: str, port: int | None, security: str, username: str, password: str, sender: str):
@@ -106,7 +95,7 @@ def save_config(host: str, port: int | None, security: str, username: str, passw
     if not new["username"]:
         PASSWORD_FILE.unlink(missing_ok=True)
     elif password:
-        _save_password(password)
+        private_files.write(PASSWORD_FILE, password)
     settings.save({"mail": new})
 
 

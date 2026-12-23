@@ -1,4 +1,7 @@
 """Auth / roles. Mirrors the manual permission matrix verified during development."""
+import os
+
+import pytest
 
 
 def test_open_until_first_account(client):
@@ -122,3 +125,53 @@ def test_session_from_another_database_is_rejected(secured):
         conn.execute("INSERT INTO users (id, email, provider, provider_subject, role) VALUES (?, ?, 'local', 'x', 'admin')",
                      (user["id"], user["email"]))
     assert admin.get("/api/users").status_code == 401
+
+
+# ---------- Staying signed in after a restart ----------
+
+NO_KEY = {"SESSION_SECRET_KEY": ""}
+
+
+def _signed_in(make_client):
+    c = make_client(env=NO_KEY)
+    c.post("/api/users", json={"username": "admin", "password": "adminpass1"})
+    assert c.post("/auth/login/local", json={"username": "admin", "password": "adminpass1"}).status_code == 200
+    return c
+
+
+def _restarted(make_client, before, env=NO_KEY):
+    after = make_client(env=env)
+    after.cookies.update(before.cookies)
+    return after
+
+
+def test_a_restart_keeps_people_signed_in(make_client, tmp_path):
+    before = _signed_in(make_client)
+    key_file = tmp_path / "session_key"
+    assert len(key_file.read_text()) == 64
+    if os.name == "posix":
+        assert key_file.stat().st_mode & 0o777 == 0o600
+    assert _restarted(make_client, before).get("/api/users").status_code == 200
+
+    key_file.unlink()  # the documented way to sign everyone out
+    assert _restarted(make_client, before).get("/api/users").status_code == 401
+
+
+def test_the_environment_goes_before_the_key_file(make_client, tmp_path):
+    before = _signed_in(make_client)
+    assert _restarted(make_client, before, {"SESSION_SECRET_KEY": "x" * 64}).get("/api/users").status_code == 401
+    (tmp_path / "session_key").unlink()
+    make_client(env={"SESSION_SECRET_KEY": "x" * 64})
+    assert not (tmp_path / "session_key").exists()
+
+
+@pytest.mark.parametrize("damaged", [b"", b"short\n", b"\xff" * 64])
+def test_a_damaged_key_file_is_never_used(make_client, tmp_path, damaged):
+    (tmp_path / "session_key").write_bytes(damaged)
+    c = _signed_in(make_client)
+    assert len(c.main.session_secret) == 64 and c.get("/api/users").status_code == 200
+
+
+def test_the_server_starts_when_the_key_cannot_be_kept(make_client, tmp_path):
+    (tmp_path / "session_key").mkdir()
+    assert _signed_in(make_client).get("/api/users").status_code == 200
