@@ -927,10 +927,13 @@ def send_reset_email(login: str):
     # After "#", so that the token doesn't end up in the logs of a server or proxy.
     link = f"{mailer.public_url()}/reset-password#{token}"
     try:
-        mailer.send([user["email"]], "Reset your PrintBridge password", (
-            f"Someone asked for a new password for your PrintBridge account ({user['username'] or user['email']}).\n\n"
-            f"Choose a new password here:\n{link}\n\n"
-            "The link works once, for one hour. If this wasn't you, ignore this message: your password stays the same.\n"))
+        mailer.send([user["email"]], "Reset your PrintBridge password", mailer.Email(
+            heading="Reset your password",
+            text=(f"Someone asked for a new password for your PrintBridge account ({user['username'] or user['email']}). "
+                  "To choose one, press the button below."),
+            button=("Reset password", link),
+            note="The link works once, for one hour. If this wasn't you, ignore this email: your password stays the same.",
+            show_link=True))
     except mailer.MailError as e:
         logger.warning("Couldn't send a password reset email: %s", e)
 
@@ -1155,9 +1158,13 @@ def check_for_updates(_user: dict = Depends(require_admin)):
 
 @app.post("/api/email/test")
 def send_test_email(payload: EmailTest, _user: dict = Depends(require_admin)):
+    address = mailer.public_url()
     try:
-        mailer.send([auth.clean_email(payload.to) or ""], "PrintBridge test message",
-                    "This is a test message. Your PrintBridge server can send email.\n")
+        mailer.send([auth.clean_email(payload.to) or ""], "PrintBridge test message", mailer.Email(
+            heading="Email is working",
+            text="This is a test message. Your PrintBridge server can send email.",
+            button=("Open PrintBridge", address) if address else None,
+            note="An admin sent this from the System settings page. You don't need to do anything."))
     except (ValueError, mailer.MailError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"success": True}

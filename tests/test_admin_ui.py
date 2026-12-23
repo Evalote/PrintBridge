@@ -330,7 +330,7 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     for name, value in {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "p@example.com", "PUBLIC_URL": live_url}.items():
         monkeypatch.setenv(f"PRINTBRIDGE_{name}", value)
     sent = []
-    monkeypatch.setattr(client.main.mailer, "send", lambda to, subject, body: sent.append((to, body)))
+    monkeypatch.setattr(client.main.mailer, "send", lambda to, subject, email: sent.append((to, email.plain())))
     page = browser_page
 
     def sign_in(username, password):

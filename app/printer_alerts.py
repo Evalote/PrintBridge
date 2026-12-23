@@ -26,18 +26,22 @@ def one_line(text: str | None) -> str:
     return " ".join((text or "").split())
 
 
-def compose(printers) -> tuple[str, str]:
+def compose(printers) -> tuple[str, mailer.Email]:
     several = len(printers) > 1
     subject = f"{len(printers)} printers are offline" if several else f"Printer offline: {one_line(printers[0]['name'])[:100]}"
-    lines = ["These printers have stopped answering:" if several else "This printer has stopped answering:", ""]
+    items = []
     for p in printers:
-        place = f" ({one_line(p['location'])})" if one_line(p["location"]) else ""
-        last = settings.format_time(p["last_online_at"])
-        lines += [f"- {one_line(p['name'])}{place}", f"  Address: {p['printer_uri']}", f"  Last answered: {last}"]
-    lines += ["", f"Check that {'they are' if several else 'it is'} switched on and connected to the network."]
-    if mailer.public_url():
-        lines += ["", f"All printers: {mailer.public_url()}/#printers"]
-    return subject, "\n".join(lines) + "\n"
+        place = one_line(p["location"])
+        details = [("Location", place)] if place else []
+        details += [("Address", p["printer_uri"]), ("Last answered", settings.format_time(p["last_online_at"]))]
+        items.append(mailer.Item(one_line(p["name"]), "Offline", details))
+    address = mailer.public_url()
+    return subject, mailer.Email(
+        heading=f"{len(printers)} printers are offline" if several else "A printer is offline",
+        text=(f"{'These printers have' if several else 'This printer has'} stopped answering. "
+              f"Check that {'they are' if several else 'it is'} switched on and connected to the network."),
+        items=items,
+        button=("View printers", f"{address}/#printers") if address else None)
 
 
 def send_due():
@@ -61,12 +65,12 @@ def send_due():
     if not printers or not recipients:
         return
 
-    subject, body = compose(printers)
+    subject, email = compose(printers)
     sent = False
     for address in recipients:
         # One at a time, to know whether anyone got it.
         try:
-            mailer.send([address], subject, body)
+            mailer.send([address], subject, email)
             sent = True
         except mailer.MailError as e:
             logger.warning("The email about an offline printer wasn't sent. %s", e)
