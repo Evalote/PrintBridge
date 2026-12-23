@@ -12,6 +12,7 @@ name: Downloads
       - "app/**"
       - "scripts/*downloads*"
       - "scripts/*windows*"
+      - "scripts/get_7zip.py"
       - "requirements*.txt"
       - ".github/workflows/downloads.yml"
   workflow_dispatch:
@@ -146,7 +147,7 @@ jobs:
             install() {
               if command -v apt-get; then apt-get update -q && apt-get install -yq cups cups-client curl ca-certificates
               elif command -v dnf; then dnf install -yq cups
-              else zypper -nq install cups cups-client curl; fi
+              else timeout 120 zypper -nq install cups cups-client curl; fi # it sometimes hangs
             }
             # Package mirrors fail now and then, which says nothing about the programs.
             for try in 1 2 3; do

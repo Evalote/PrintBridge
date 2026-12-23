@@ -13,7 +13,7 @@ Explain commands for newcomers, prefer one-word entry points
 
 ## Layout
 - `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
-- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/rate_limit.py` failed-attempt limits
+- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/driver_upload.py` turns .7z/.rar/.cab/.exe uploads and folders into a .zip · `app/rate_limit.py` failed-attempt limits
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
@@ -32,7 +32,7 @@ Explain commands for newcomers, prefer one-word entry points
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
 - Google/Microsoft sign-in is not in this repository (owner's decision, 2026-12): it lives in a private add-on and is parked. Don't add it back or advertise it here. `app/addons.py`, `auth.start_session` and the `users` table are what the add-on relies on; keep them working. An add-on must never join accounts by email: an email claim isn't proof of identity.
-- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run; Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
+- Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run: 7-Zip opens them in a separate, limited process (`app/driver_upload.py`; keep `scripts/get_7zip.py` on the newest version); Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).
 - Starlette 1.x: `templates.TemplateResponse(request, "x.html", ctx)`.
 - `__version__` is in both `app/__init__.py` and the agent; keep them equal. Running the Downloads workflow with "Create a draft release" ticked makes a draft; publishing it is the owner's decision (`docs/RELEASING.md`).
 - DB lives in `PRINTBRIDGE_DATA_DIR` (`/data` in Docker). Schema changes must keep an existing volume working (see `_add_missing_columns`).

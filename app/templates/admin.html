@@ -192,25 +192,33 @@
               <form class="form" onsubmit="uploadDriver(event)">
                 <div class="dropzone" id="dropzone">
                   {{ ui.icon("cloud-upload") }}
-                  <strong id="d-file-name">Drop a file here, or click to browse</strong>
-                  <span class="muted small" id="d-file-hint">Best: a .zip with the driver's .inf file</span>
-                  <input type="file" id="d-file" onchange="showChosenFile()" aria-label="Driver package" required>
+                  <strong id="d-file-name">Drop a file or folder here, or click to browse</strong>
+                  <span class="muted small" id="d-file-hint">.zip, .7z, .rar, .cab or setup .exe</span>
+                  <input type="file" id="d-file" multiple onchange="chooseFiles(listFiles(this))" aria-label="Driver package">
                 </div>
-                <label class="field">Vendor<input id="d-vendor" placeholder="e.g. Brother" required></label>
-                <label class="field">Version<input id="d-version" placeholder="Optional, detected if left blank"></label>
+                <button type="button" class="secondary" onclick="document.getElementById('d-folder').click()">{{ ui.icon("upload") }} Choose a folder instead</button>
+                <input type="file" id="d-folder" webkitdirectory hidden onchange="chooseFiles(listFiles(this))">
+                <p class="muted small" style="margin:0">Leave these blank to use what the driver says. You can change them later.</p>
+                <label class="field">Name<input id="d-name" maxlength="200" placeholder="Taken from the driver"></label>
+                <label class="field">Vendor<input id="d-vendor" maxlength="200" placeholder="Taken from the driver"></label>
+                <label class="field">Version<input id="d-version" maxlength="100" placeholder="Taken from the driver"></label>
                 <button type="submit" id="d-submit">{{ ui.icon("upload") }} Upload</button>
                 <p class="error" id="d-error" style="margin:0" role="alert" hidden></p>
               </form>
             </div>
             <div class="card tinted">
-              <div class="card-header"><h3>{{ ui.icon("info-circle") }} How driver installs work</h3></div>
+              <div class="card-header"><h3>{{ ui.icon("info-circle") }} Which files work</h3></div>
               <ul>
-                <li><strong>For Windows, upload a .zip with the .inf file</strong>
-                  Include the files next to it. Vendors often call this the "basic", "INF" or "IT administrator" download. Then assign it to a printer.</li>
-                <li><strong>Other files are only stored</strong>
-                  Setup programs (.exe, .msi) and Mac or Linux drivers aren't installed yet.</li>
-                <li><strong>Versions are detected for you</strong>
-                  From the driver file itself, or a version-shaped number in the filename as a last resort.</li>
+                <li><strong>Windows drivers: .zip, .7z, .rar or .cab</strong>
+                  Any package with the driver's .inf file in it. Vendors often call this the "basic", "INF" or "IT administrator" download.</li>
+                <li><strong>A folder you unpacked yourself</strong>
+                  Drop the whole folder. An .inf file alone isn't enough, because it needs the files next to it.</li>
+                <li><strong>Setup programs (.exe): worth a try</strong>
+                  The server looks for the driver inside and never runs the program. Some makers lock it away; then you'll see what to do instead.</li>
+                <li><strong>Not possible: .msi files</strong>
+                  Look for another download on the vendor's page.</li>
+                <li><strong>Mac and Linux drivers are only stored</strong>
+                  For example .ppd, .pkg, .dmg, .deb and .rpm. They aren't installed on computers yet.</li>
               </ul>
             </div>
           </div>
@@ -351,6 +359,8 @@ let recentJobs = [];
 let showAllJobs = false;
 let chartRange = 'week';
 let editingPrinterId = null;
+let editingDriverId = null;
+let chosenFiles = [];  // what the driver upload box holds, as {file, path}
 
 function escapeHtml(str) {
   const div = document.createElement('div');
@@ -656,15 +666,29 @@ function renderDrivers(auto) {
   setFilterOptions('drivers-vendor', [['', 'Any vendor'], ...vendors.map(v => [v, v])]);
   const search = fieldValue('drivers-search'), vendor = fieldValue('drivers-vendor'), installs = fieldValue('drivers-installs');
   const drivers = driversCache.filter(d =>
-    matches(search, d.name, d.vendor, d.version)
+    matches(search, d.name, d.vendor, d.version, d.original_name, ...d.windows_models)
     && (!vendor || d.vendor === vendor)
     && (!installs || (installs === 'windows') === !d.problem));
 
+  // Filtering redraws the table, which would throw away a half-finished edit.
+  for (const id of ['drivers-search', 'drivers-vendor', 'drivers-installs']) {
+    document.getElementById(id).disabled = editingDriverId !== null;
+  }
   setRows('drivers-table', drivers.map(d => {
-    const details = [d.extracted_filename ? `Using ${escapeHtml(d.extracted_filename.split('/').pop())} from the archive` : '', fileSize(d.size)];
+    if (d.id === editingDriverId) return `
+    <tr>
+      <td colspan="${IS_ADMIN ? 5 : 4}"><form class="form-row" style="grid-template-columns: 2fr 1fr 1fr auto" onsubmit="saveEditDriver(event, ${d.id})">
+        <label class="field">Name<input id="edit-driver-name" maxlength="200" value="${escapeAttr(d.name)}" required></label>
+        <label class="field">Vendor<input id="edit-driver-vendor" maxlength="200" value="${escapeAttr(d.vendor || '')}"></label>
+        <label class="field">Version<input id="edit-driver-version" maxlength="100" value="${escapeAttr(d.version || '')}"></label>
+        <div class="row-actions"><button type="submit">Save</button>
+        <button type="button" class="secondary" onclick="editDriver(null)">Cancel</button></div>
+      </form></td>
+    </tr>`;
+    const details = [d.original_name && d.original_name !== d.name ? escapeHtml(d.original_name) : '', d.extracted_filename ? `Using ${escapeHtml(d.extracted_filename.split('/').pop())} from the archive` : '', fileSize(d.size)];
     return `
     <tr>
-      <td><div class="item"><span class="item-icon square">${icon(/\.(zip|7z|rar)$/i.test(d.name) ? 'file-zip' : 'file-text')}</span><div>
+      <td><div class="item"><span class="item-icon square">${icon(/\.zip$/i.test(d.filename) ? 'file-zip' : 'file-text')}</span><div>
         <strong>${escapeHtml(d.name)}</strong>
         <div class="note">${details.filter(Boolean).join(' · ')}</div>
         ${d.problem ? `<div class="note warn">${icon('alert-triangle')} Can't be installed: ${escapeHtml(d.problem)}.</div>` : ''}
@@ -673,7 +697,9 @@ function renderDrivers(auto) {
       <td>${d.version ? `<span class="tag">${escapeHtml(d.version)}</span>` : '<span class="muted">Unknown</span>'}
         ${d.version ? `<div class="note">${detectionLabel(d.detection_method)}</div>` : ''}</td>
       <td>${d.problem ? '<span class="tag">Stored only</span>' : `<span class="tag accent">${icon('brand-windows')} Windows</span>`}</td>
-      ${IS_ADMIN ? `<td class="end"><button class="danger square" onclick="deleteDriver(${d.id})" title="Delete">${icon('trash')}</button></td>` : ''}
+      ${IS_ADMIN ? `<td class="end"><div class="row-actions">
+        <button class="secondary square" onclick="editDriver(${d.id})" title="Edit">${icon('pencil')}</button>
+        <button class="danger square" onclick="deleteDriver(${d.id})" title="Delete">${icon('trash')}</button></div></td>` : ''}
     </tr>`;
   }).join('') || emptyRow(IS_ADMIN ? 5 : 4, driversCache.length ? 'No drivers match' : 'No driver packages uploaded yet'), auto);
 }
@@ -920,10 +946,15 @@ async function addPrinter(e) {
   refreshAll();
 }
 
-function showChosenFile() {
-  const file = document.getElementById('d-file').files[0];
-  setText('d-file-name', file ? file.name : 'Drop a file here, or click to browse');
-  setText('d-file-hint', file ? fileSize(file.size) : "Best: a .zip with the driver's .inf file");
+function chooseFiles(files) {
+  chosenFiles = files;
+  const folder = files.length > 1 ? files[0].path.split('/')[0] : '';
+  setText('d-file-name', !files.length ? 'Drop a file or folder here, or click to browse'
+    : files.length === 1 ? files[0].file.name : folder === files[0].path ? 'Several files' : folder);
+  const size = fileSize(files.reduce((sum, f) => sum + f.file.size, 0));
+  setText('d-file-hint', !files.length ? '.zip, .7z, .rar, .cab or setup .exe'
+    : files.length === 1 ? size : `${files.length} files, ${size}`);
+  showUploadError('');
 }
 
 async function deleteDriver(id) {
@@ -942,27 +973,89 @@ async function deleteDriver(id) {
   refreshAll();
 }
 
+function editDriver(id) {
+  editingDriverId = id;
+  render();
+  document.getElementById('edit-driver-name')?.select();
+}
+
+async function saveEditDriver(e, id) {
+  e.preventDefault();
+  const body = {};
+  for (const field of ['name', 'vendor', 'version']) body[field] = document.getElementById(`edit-driver-${field}`).value.trim();
+  try {
+    const res = await fetch(`/api/drivers/${id}`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'unknown error');
+  } catch (error) {
+    alert(`Couldn't save: ${error.message}`);
+    return;
+  }
+  editingDriverId = null;
+  refreshAll();
+}
+
+function listFiles(input) {
+  const files = [...input.files].map(file => ({ file, path: file.webkitRelativePath || file.name }));
+  input.value = '';  // so that choosing the same file again counts as a change
+  return files;
+}
+
+// Everything in a dropped folder, with its path.
+async function filesOfEntry(entry) {
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    return [{ file, path: entry.fullPath.replace(/^\//, '') }];
+  }
+  const reader = entry.createReader(), found = [];
+  while (true) {  // it hands over at most 100 at a time
+    const entries = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!entries.length) return found;
+    for (const child of entries) found.push(...await filesOfEntry(child));
+  }
+}
+
+async function dropFiles(e) {
+  e.preventDefault();
+  // Read the entries before waiting for anything: the browser clears them after this event.
+  const entries = [...e.dataTransfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return chooseFiles([...e.dataTransfer.files].map(file => ({ file, path: file.name })));
+  try {
+    chooseFiles((await Promise.all(entries.map(filesOfEntry))).flat());
+  } catch {
+    showUploadError("The browser couldn't read that folder. Make a .zip of it and upload that.");
+  }
+}
+
+function showUploadError(text) {
+  setText('d-error', text);
+  show('d-error', Boolean(text));
+}
+
 async function uploadDriver(e) {
   e.preventDefault();
+  if (!chosenFiles.length) return showUploadError('Choose a file or folder first.');
+  if (chosenFiles.length > 1000) return showUploadError('That is more than 1,000 files. Make a .zip of the folder and upload that.');
   const button = document.getElementById('d-submit');
   const fd = new FormData();
-  fd.append('file', document.getElementById('d-file').files[0]);
+  for (const { file, path } of chosenFiles) fd.append('file', file, path);
+  fd.append('name', fieldValue('d-name'));
   fd.append('vendor', fieldValue('d-vendor'));
   fd.append('version', fieldValue('d-version'));
   const original = button.innerHTML;
   button.disabled = true;
-  button.textContent = 'Uploading…';
-  show('d-error', false);
+  button.textContent = 'Uploading and checking…';
+  showUploadError('');
   try {
     const res = await fetch('/api/drivers', { method: 'POST', body: fd });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail);
     e.target.reset();
-    showChosenFile();
+    chooseFiles([]);
   } catch (error) {
     // A file the browser can't send and a lost connection look the same here.
-    setText('d-error', typeof error.message === 'string' && !(error instanceof TypeError) && error.message
+    showUploadError(typeof error.message === 'string' && !(error instanceof TypeError) && error.message
       ? error.message : "The upload didn't finish. Check the connection and try again.");
-    show('d-error', true);
   }
   button.disabled = false;
   button.innerHTML = original;
@@ -1034,13 +1127,15 @@ const dropzone = document.getElementById('dropzone');
 for (const [event, over] of [['dragover', true], ['dragleave', false], ['drop', false]]) {
   dropzone?.addEventListener(event, () => dropzone.classList.toggle('over', over));
 }
+dropzone?.addEventListener('dragover', e => e.preventDefault());  // tells the browser that dropping is allowed
+dropzone?.addEventListener('drop', dropFiles);
 showThemeButton();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showThemeButton);
 if (location.hash) showPage(location.hash.slice(1));
 window.addEventListener('resize', () => renderChart());
 window.addEventListener('hashchange', () => renderChart());
 refreshAll();
-setInterval(() => { if (editingPrinterId === null) refreshAll({ auto: true }); }, 4000);
+setInterval(() => { if (editingPrinterId === null && editingDriverId === null) refreshAll({ auto: true }); }, 4000);
 </script>
 </body>
 </html>

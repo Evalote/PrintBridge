@@ -42,6 +42,7 @@ Ctrl+C in it, stops the server. To run the commands yourself:
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+python scripts/get_7zip.py      # opens .7z and .exe driver packages
 uvicorn app.main:app --host 0.0.0.0 --reload
 ```
 
@@ -113,22 +114,18 @@ All settings are environment variables, and all are optional.
 - A printer's status always reads "online". The server doesn't check it.
 - Storage is SQLite and local files, on one server.
 
-## Driver version detection and assignment
+## Driver details and assignment
 
-If you leave the Version field blank when uploading a driver, the server
-inspects the file. A `.zip` is unpacked first, and the most likely installer
-or driver file inside it is inspected instead.
+If you leave the name, vendor or version blank when uploading a driver, the
+server reads them from the package:
 
-- **`.ppd` files** — reads the real `*FileVersion` field from the PPD header
-  (the same format CUPS and macOS use for driver definitions).
-- **`.exe` / `.msi` / `.dll`** — reads the file's embedded Windows version
-  resource (`ProductVersion`), the same info you'd see in the file's
-  Properties → Details tab in Windows Explorer. If there isn't one, this
-  falls through to the next method. It hasn't been tested against a real
-  vendor installer.
-- **Anything else** — falls back to spotting a version-shaped number in the
-  filename itself (e.g. `hp_upd_7.2.0.exe` → `7.2.0`), so treat it as a
-  guess.
+- **Windows drivers** — from the driver's `.inf` file.
+- **`.ppd` files** — the version comes from the `*FileVersion` field in the
+  file, the same format CUPS and macOS use for driver definitions.
+- **Anything else** — a version-shaped number in the filename (e.g.
+  `driver_7.2.0.pkg` → `7.2.0`), so treat it as a guess.
+
+You can change all three later with the pencil button.
 
 The Drivers table shows which method found it, under the version.
 

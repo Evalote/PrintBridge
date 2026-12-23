@@ -14,15 +14,13 @@ Lines marked **GUESS** have not been checked against real equipment.
   Linux, [says driver files (PPDs) will stop working in a future version][cups].
 
 ## Using it (Windows)
-1. Download the vendor's driver as files, not only as a setup program. Vendors call this the
-   "basic", "INF" or "IT administrator" download. Zip the folder that has the `.inf` file.
-2. Upload the zip on **Drivers**. "Installs on" should say **Windows**.
+1. Download the vendor's driver. The version called "basic", "INF" or "IT administrator" is best.
+2. Upload it on **Drivers**. "Installs on" should say **Windows**.
 3. On **Printers**, assign it. If the package holds several drivers, choose one.
+4. Run the agent as usual, from an **Administrator** window.
 
 To remove an upload, use the bin button on **Drivers**. Its files are deleted from the server, and
 printers that used it have no driver assigned. Computers that already installed it keep it.
-
-4. Run the agent as usual, from an **Administrator** window.
 
 ## How each platform works
 
@@ -37,6 +35,23 @@ printers that used it have no driver assigned. Computers that already installed 
 
 For Mac and Linux, driverless should stay the **first** choice and the vendor driver the second.
 On Windows an assigned driver is tried first, because an admin chose it on purpose.
+
+## What can be uploaded
+| Upload | What happens |
+|---|---|
+| `.zip` with the driver's `.inf` file | Kept as it is |
+| `.7z`, `.rar`, `.cab`, setup `.exe` | Opened with 7-Zip; the folder with the printer's `.inf` goes into a new `.zip` |
+| A folder, or several files | Put in a `.zip` the same way |
+| `.ppd`, `.pkg`, `.dmg`, `.deb`, `.rpm`, or a `.zip` with one of these | Stored, not installed |
+| A lone `.inf`, `.msi`, anything else | Refused, with advice |
+
+The files themselves aren't changed, so the vendor's signature stays valid. The name, vendor and version come from the `.inf`
+and can be changed with the pencil button.
+
+**7-Zip** opens files from outside, and it has had security bugs. So it runs as a separate process that may only try
+those archive types, with limits on time, memory (Linux) and size. When the server runs as root, as in Docker, 7-Zip runs as a user
+without rights and can't read the database. On Windows it has the same rights as the server. `scripts/get_7zip.py`
+fetches a fixed version and checks it. Without 7-Zip, `.zip` files and folders still work.
 
 ## What the agent does on Windows
 1. `/api/pair` returns `driver_package`: size, SHA-256, driver name, and the `.inf` for each
@@ -58,10 +73,9 @@ On Windows an assigned driver is tried first, because an admin chose it on purpo
 Any failure prints the reason and moves on to the standard Windows driver.
 
 ## Limits to know about
-- **Only `.zip` packages are read.** For a `.7z`, `.rar` or a lone `.inf`, the console says to
-  zip the whole driver folder instead.
-- **Setup programs are never run.** `.exe` and `.msi` files have no common silent option and would
-  run with full rights. Unpack them and upload the `.inf` folder instead.
+- **Setup programs are never run.** The server only looks for a driver inside a `.exe`. It can open
+  ones made as a self-extracting archive or with NSIS. InstallShield and Inno Setup programs, and `.msi`
+  files, can't be opened; the console then says to drop the unpacked folder instead.
 - **The checksum catches damage, not an attacker on plain HTTP**, since it travels with the
   file. The signature is the real protection. Use HTTPS where you can.
 - **Anyone with a quick code can pair, and so download that printer's driver.**

@@ -23,6 +23,9 @@ MAX_INF_FILES = 200
 # An .inf section with no processor type only applies to 32-bit x86.
 ARCHITECTURES = {"ntamd64": "x64", "ntarm64": "arm64", "ntx86": "x86", "nt": "x86", "": "x86"}
 
+COMPANY_ENDING = re.compile(
+    r",?\s+(inc|ltd|co|corp|corporation|company|industries|limited|gmbh|llc|k\.k)\.?,?$", re.IGNORECASE)
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -50,7 +53,7 @@ def windows_models(zip_path: Path) -> list[dict]:
             infs = [e for e in entries
                     if e.filename.lower().endswith(".inf") and e.file_size <= MAX_INF_BYTES]
             for entry in infs[:MAX_INF_FILES]:
-                for name, arch in parse_inf(_decode(zf.read(entry))):
+                for name, arch in parse_inf(decode(zf.read(entry))):
                     models.append({"name": name, "arch": arch, "inf": entry.filename})
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, ValueError):
         return []  # damaged, password-protected or unsupported compression
@@ -60,7 +63,7 @@ def windows_models(zip_path: Path) -> list[dict]:
 def inf_version(path: Path) -> str | None:
     """The driver's own version, from a line such as DriverVer=06/11/2026,2.3.0.0"""
     try:
-        sections = _sections(_decode(path.read_bytes()))
+        sections = _sections(decode(path.read_bytes()))
     except OSError:
         return None
     value = dict(map(_key_value, sections.get("version", []))).get("driverver", "")
@@ -68,7 +71,43 @@ def inf_version(path: Path) -> str | None:
     return version if re.fullmatch(r"\d+(\.\d+){0,3}", version) else None
 
 
-def _decode(data: bytes) -> str:
+def vendor_and_name(zip_path: Path, models: list[dict]) -> tuple[str, str]:
+    """A readable vendor and name for a package, taken from its .inf file."""
+    vendor = ""
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            sections = _sections(decode(zf.read(models[0]["inf"])))
+        provider = dict(map(_key_value, sections.get("version", []))).get("provider", "")
+        vendor = _unquote(_expander(sections)(provider)).strip()
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, ValueError, KeyError):
+        pass
+    if "%" in vendor or not vendor.isprintable():
+        vendor = ""
+    # "Brother Industries, Ltd." -> "Brother"
+    while (short := COMPANY_ENDING.sub("", vendor)) and short != vendor:
+        vendor = short
+
+    names = list(dict.fromkeys(m["name"] for m in models))
+    if len(names) == 1:
+        return vendor, names[0]
+    # Take what all the names start with, such as "HP Universal Printing" for the
+    # PCL 6 and PS versions. The vendor alone would say too little.
+    shared = " ".join(_shared_start([n.split() for n in names])).rstrip(" -,(/")
+    if len(shared.split()) > max(1, len(vendor.split())):
+        return vendor, shared
+    return vendor, f"{vendor or shared or 'Windows'} printer driver ({len(names)} models)"
+
+
+def _shared_start(lists: list[list[str]]) -> list[str]:
+    shared = []
+    for words in zip(*lists):
+        if len(set(words)) > 1:
+            break
+        shared.append(words[0])
+    return shared
+
+
+def decode(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
     try:
@@ -86,17 +125,7 @@ def parse_inf(text: str) -> list[tuple[str, str]]:
     if not is_printer:
         return []
 
-    strings = {}
-    for section, lines in sections.items():
-        # Plain [Strings] wins over translated ones such as [Strings.0407].
-        if section == "strings" or section.startswith("strings."):
-            for key, value in map(_key_value, lines):
-                if section == "strings" or key not in strings:
-                    strings[key] = _unquote(value)
-
-    def expand(value: str) -> str:
-        return re.sub(r"%([^%]+)%", lambda m: strings.get(m.group(1).strip().lower(), m.group(0)), value)
-
+    expand = _expander(sections)
     found = {}  # a dict keeps the order and drops duplicates
     for line in sections.get("manufacturer", []):
         _key, value = _key_value(line)
@@ -112,6 +141,21 @@ def parse_inf(text: str) -> list[tuple[str, str]]:
                 if name and name.isprintable() and not name.startswith("{"):
                     found[(name, arch)] = None
     return list(found)
+
+
+def _expander(sections: dict[str, list[str]]):
+    """A function that fills in names such as %Company% from the [Strings] section."""
+    strings = {}
+    for section, lines in sections.items():
+        # Plain [Strings] wins over translated ones such as [Strings.0407].
+        if section == "strings" or section.startswith("strings."):
+            for key, value in map(_key_value, lines):
+                if section == "strings" or key not in strings:
+                    strings[key] = _unquote(value)
+
+    def expand(value: str) -> str:
+        return re.sub(r"%([^%]+)%", lambda m: strings.get(m.group(1).strip().lower(), m.group(0)), value)
+    return expand
 
 
 def _sections(text: str) -> dict[str, list[str]]:

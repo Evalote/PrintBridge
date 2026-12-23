@@ -18,6 +18,7 @@ INF = """
 [Version]
 Signature="$Windows NT$" ; comment
 Class=Printer
+Provider=%Acme%
 [Manufacturer]
 %Acme%=AcmeModels,NTamd64.6.0,NTarm64
 [AcmeModels.NTamd64.6.0]
@@ -122,17 +123,10 @@ def test_several_drivers_need_a_choice(client):
     assert package["problem"] is None and package["model"] == PS
 
 
-@pytest.mark.parametrize("filename, data, advice", [
-    ("BRPRM22A.INF", INF.encode(), "zip the whole folder"),
-    ("setup.exe", b"MZ", "setup programs are never run"),
-    ("gdi.7z", b"7z", "make a .zip"),
-    ("mac.zip", make_zip({"driver.pkg": b"x"}), "no Windows printer driver"),
-    ("acme.ppd", b"*PPD-Adobe", "only a .zip"),
-])
-def test_uninstallable_uploads_say_what_to_do(client, filename, data, advice):
-    printer, _ = printer_with(client, data, filename=filename)
-    assert advice in pair(client, printer["quick_code"])["driver_package"]["problem"]
-    assert advice in client.get("/api/drivers").json()[0]["problem"]
+def test_stored_only_package_says_so(client):
+    printer, _ = printer_with(client, b"*PPD-Adobe", filename="acme.ppd")
+    assert "only stored" in pair(client, printer["quick_code"])["driver_package"]["problem"]
+    assert "only stored" in client.get("/api/drivers").json()[0]["problem"]
 
 
 @pytest.mark.parametrize("typed, version, method", [
@@ -193,7 +187,7 @@ def test_delete_changes_nothing_while_the_file_is_in_use(client, monkeypatch):
 
 
 def test_only_admins_delete_drivers(client):
-    driver = upload(client, b"x", "a.7z")
+    driver = upload(client, b"x", "a.ppd")
     client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
     client.main.auth.create_local_user("user@example.com", "User", "userpass1")
     assert client.delete(f"/api/drivers/{driver['id']}").status_code == 401
@@ -214,7 +208,7 @@ def pair_new_computer(client, printer):
 def test_download_is_only_for_paired_computers(client):
     data = make_zip({"acme.inf": INF})
     printer, driver = printer_with(client, data)
-    other, other_driver = printer_with(client, b"secret", filename="other.exe")
+    other, other_driver = printer_with(client, b"secret", filename="other.ppd")
     key = pair_new_computer(client, printer)
     ok = client.get(f"/api/agent/drivers/{driver['id']}", headers=key)
     assert ok.status_code == 200 and ok.content == data
@@ -241,6 +235,10 @@ def test_older_uploads_are_described_on_startup(make_client, tmp_path):
     overwritten, current = client.get("/api/drivers").json()
     assert overwritten["sha256"] is None  # its file was replaced by the later upload
     assert current["sha256"] == hashlib.sha256(data).hexdigest() and PS in current["windows_models"]
+    assert (current["name"], current["vendor"], current["original_name"]) == ("Acme printer driver (2 models)", "Acme", "old.zip")
+    client.patch(f"/api/drivers/{current['id']}", json={"name": "Mine"})
+    client.main.on_startup()
+    assert client.get("/api/drivers").json()[1]["name"] == "Mine"
 
 
 # ---------- Agent on Windows ----------
