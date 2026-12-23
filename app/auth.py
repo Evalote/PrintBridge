@@ -21,6 +21,7 @@ from fastapi import Request
 
 from . import addons
 from . import database as db
+from . import settings
 
 
 def configured_providers() -> list[str]:
@@ -55,6 +56,10 @@ def get_session_user(session_user: dict) -> dict | None:
     The stamp must match as well as the id: it changes with the password, which
     signs out everyone who used the old one. It also tells accounts apart if the
     database was reset but SESSION_SECRET_KEY kept."""
+    hours = settings.get("session_hours")
+    # Sessions from before this setting existed don't say when they started.
+    if hours and time.time() - session_user.get("at", 0) > hours * 3600:
+        return None
     with db.get_db() as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ? AND session_stamp = ?",
                            (session_user.get("id"), session_user.get("stamp"))).fetchone()
@@ -73,7 +78,7 @@ def start_session(request: Request, user: dict):
         conn.execute("UPDATE users SET session_stamp = COALESCE(session_stamp, ?) WHERE id = ?",
                      (secrets.token_hex(16), user["id"]))
         stamp = conn.execute("SELECT session_stamp FROM users WHERE id = ?", (user["id"],)).fetchone()[0]
-    request.session["user"] = {"id": user["id"], "stamp": stamp}
+    request.session["user"] = {"id": user["id"], "stamp": stamp, "at": time.time()}
 
 
 def can_sign_in(user: dict) -> bool:
@@ -116,6 +121,13 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
+def check_password_length(password: str):
+    """Only for new passwords, so a longer minimum doesn't lock anyone out."""
+    shortest = settings.get("password_min_length")
+    if len(password) < shortest:
+        raise ValueError(f"Password must be at least {shortest} characters")
+
+
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return bcrypt.checkpw(password.encode(), password_hash.encode())
@@ -151,8 +163,7 @@ def check_not_taken(conn, username: str | None, email: str | None, user_id: int 
 
 def create_local_user(email: str | None, name: str, password: str, role: str = "user",
                       username: str | None = None) -> dict:
-    if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters")
+    check_password_length(password)
     username, email = clean_username(username), clean_email(email)
     if not username and not email:
         raise ValueError("Enter a username")
@@ -181,8 +192,7 @@ def create_local_user(email: str | None, name: str, password: str, role: str = "
 
 def store_password(conn, user_id: int, password: str):
     """Also signs the person out everywhere and cancels a reset link."""
-    if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters")
+    check_password_length(password)
     conn.execute(
         """UPDATE users SET password_hash = ?, session_stamp = ?, reset_token_hash = NULL, reset_expires_at = NULL
            WHERE id = ?""", (hash_password(password), secrets.token_hex(16), user_id))

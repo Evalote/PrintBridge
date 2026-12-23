@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import AliasChoices, BaseModel, Field
@@ -27,6 +27,8 @@ from . import printer_status
 from . import auth
 from . import mailer
 from . import rate_limit
+from . import settings
+from . import updates
 
 BASE_DIR = Path(__file__).parent
 logger = logging.getLogger("uvicorn.error")
@@ -48,6 +50,7 @@ templates.env.globals["app_version"] = __version__
 templates.env.globals["static_version"] = hashlib.sha256(
     b"".join(p.read_bytes() for p in sorted((BASE_DIR / "static").iterdir()) if p.is_file())
 ).hexdigest()[:10]
+templates.env.globals["settings"] = settings
 
 UPLOAD_DIR = db.DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -279,6 +282,30 @@ class PasswordReset(BaseModel):
 
 class EmailTest(BaseModel):
     to: str
+
+
+class SettingsUpdate(BaseModel):
+    """Only the settings that are sent are changed."""
+    organization_name: str = Field("", max_length=100)
+    public_url: str = Field("", max_length=300)
+    alerts_enabled: bool = True
+    alerts_to: Literal["admins", "addresses"] = "admins"
+    alerts_addresses: str = Field("", max_length=5000)  # separated by commas or spaces
+    alerts_minutes: int = Field(3, ge=1, le=1440)
+    password_min_length: int = Field(8, ge=8, le=64)
+    session_hours: int = 0
+    time_zone: str = ""
+    date_format: str = ""
+    update_check: bool = True
+
+
+class MailSettings(BaseModel):
+    host: str = Field(max_length=253)
+    port: int | None = Field(None, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] = "starttls"
+    username: str = Field("", max_length=320)
+    password: str = Field("", max_length=1000)
+    sender: str = Field("", max_length=320)
 
 
 class RoleUpdate(BaseModel):
@@ -836,7 +863,7 @@ def admin_page(request: Request):
         "user": user,
         "user_role": effective_role,
         "sign_in_methods": addons.sign_in_methods,
-        "email_status": mailer.status(),
+        "system_settings": current_settings() if effective_role == "admin" else None,
     })
 
 
@@ -1014,6 +1041,114 @@ def update_user_role(user_id: int, payload: RoleUpdate, _user: dict = Depends(re
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return auth.public_user(user)
+
+
+# ---------- API: system settings ----------
+
+def require_settings_admin(admin: dict = Depends(require_admin)) -> dict:
+    """While there are no accounts, anyone who can reach the server is an admin.
+    They could leave a wrong server address behind that later sends password
+    reset links to them, so settings wait for the first account."""
+    if not auth.any_auth_configured():
+        raise HTTPException(status_code=409, detail="Create an account on the Users page first. "
+                                                    "Until then, anyone could change these settings.")
+    return admin
+
+
+def current_settings() -> dict:
+    return {**settings.load(), "mail": mailer.public_config(),
+            "public_url_from_environment": bool(os.environ.get("PRINTBRIDGE_PUBLIC_URL", "").strip()),
+            "public_url": mailer.public_url() or "",
+            "automatic_checks": status_checker.interval > 0}
+
+
+@app.get("/api/settings")
+def get_settings(_user: dict = Depends(require_admin)):
+    return current_settings()
+
+
+@app.patch("/api/settings")
+def update_settings(payload: SettingsUpdate, _user: dict = Depends(require_settings_admin)):
+    changes = payload.model_dump(exclude_unset=True)
+    try:
+        if "organization_name" in changes:
+            changes["organization_name"] = " ".join(changes["organization_name"].split())
+        if changes.get("public_url"):
+            changes["public_url"] = mailer.web_address(changes["public_url"])
+            if not changes["public_url"]:
+                raise ValueError("Enter an address that starts with http:// or https://")
+        if "alerts_addresses" in changes:
+            addresses = [auth.clean_email(a) for a in re.split(r"[\s,;]+", changes["alerts_addresses"]) if a]
+            changes["alerts_addresses"] = list(dict.fromkeys(addresses))
+            if len(addresses) > 20:
+                raise ValueError("Enter at most 20 email addresses")
+        new = {**settings.load(), **changes}
+        if new["alerts_to"] == "addresses" and not new["alerts_addresses"]:
+            raise ValueError("Enter at least one email address")
+        if new["session_hours"] not in settings.SESSION_HOURS:
+            raise ValueError("Choose one of the times from the list")
+        if new["time_zone"] and new["time_zone"] not in settings.time_zones():
+            raise ValueError("Choose a time zone from the list")
+        if new["date_format"] and new["date_format"] not in settings.DATE_FORMATS:
+            raise ValueError("Choose a date format from the list")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    settings.save(changes)
+    return current_settings()
+
+
+@app.put("/api/settings/mail")
+def update_mail_settings(payload: MailSettings, _user: dict = Depends(require_settings_admin)):
+    try:
+        username = payload.username.strip()
+        sender = auth.clean_email(payload.sender or (username if "@" in username else ""))
+        if not sender:
+            raise ValueError("Enter the address that emails are sent from")
+        mailer.save_config(payload.host, payload.port, payload.security, username, payload.password, sender)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    printer_status.printer_alerts.retry_now()
+    return current_settings()
+
+
+@app.delete("/api/settings/mail")
+def remove_mail_settings(_user: dict = Depends(require_settings_admin)):
+    mailer.remove_config()
+    return current_settings()
+
+
+@app.put("/api/settings/logo")
+def upload_logo(file: UploadFile = File(...), _user: dict = Depends(require_settings_admin)):
+    # The console turns any picture into a small PNG first. Other kinds stay out:
+    # an SVG can contain scripts, and this one is shown to people who aren't signed in.
+    data = file.file.read(1_000_001)
+    if len(data) > 1_000_000:
+        raise HTTPException(status_code=413, detail="The logo is larger than 1 MB")
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=422, detail="The logo must be a PNG image")
+    settings.save_logo(data)
+    return current_settings()
+
+
+@app.delete("/api/settings/logo")
+def remove_logo(_user: dict = Depends(require_settings_admin)):
+    settings.save_logo(None)
+    return current_settings()
+
+
+@app.get("/branding/logo.png")
+def show_logo():
+    """Public, because the sign-in page shows it."""
+    logo = settings.logo()
+    if not logo:
+        raise HTTPException(status_code=404, detail="No logo")
+    return Response(logo, media_type="image/png", headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/updates")
+def check_for_updates(_user: dict = Depends(require_admin)):
+    return updates.status()
 
 
 # ---------- API: outgoing email ----------

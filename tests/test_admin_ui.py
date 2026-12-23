@@ -353,6 +353,7 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     assert page.input_value("#edit-user-email") == "billy@example.com"
     page.click("#all-users-table >> text=Save")
     page.wait_for_selector("#all-users-table >> text=billy@example.com")
+    page.click('[data-page="settings"]')
     page.fill("#email-test-to", "billy@example.com")
     page.click("#email-test-button")
     page.wait_for_selector("#email-test-result.success")
@@ -374,3 +375,68 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     page.click("text=Go to sign in")
     sign_in("billy", "password2")
     page.wait_for_selector("#page-dashboard.active")
+
+
+def test_system_settings(client, live_url, browser_page, monkeypatch):
+    client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
+    monkeypatch.setattr(client.main.updates, "fetch_latest", lambda: "99.0.0")
+    page = browser_page
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(f"{live_url}/login")
+    page.fill("#login-username", "admin@example.com")
+    page.fill("#login-password", "adminpass1")
+    page.click("button[type=submit]")
+    page.wait_for_selector("#update-badge >> text=Version 99.0.0 is out")
+    page.click('[data-page="settings"]')
+
+    form = page.locator("#mail-form")
+    assert not page.is_visible("#mail-test")
+    form.locator("[name=host]").fill("smtp.example.com")
+    form.locator("[name=security]").select_option("ssl")
+    form.locator("[name=username]").fill("printers@example.com")
+    form.locator("[name=password]").fill("secret")
+    form.locator("button[type=submit]").click()
+    form.locator(".result.success").wait_for()
+    assert form.locator("[name=port]").input_value() == "465" and form.locator("[name=password]").input_value() == ""
+    assert page.is_visible("#mail-test") and page.inner_text("#mail-badge") == "Set up"
+    form.locator("[name=host]").fill("other.example.com")
+    form.locator("button[type=submit]").click()
+    form.locator("text=Enter the password again").wait_for()
+    form.locator("text=Turn off email").click()
+    page.wait_for_selector("#mail-badge >> text=Not set up")
+
+    organization = page.locator("form", has=page.locator("[name=organization_name]"))
+    organization.locator("[name=organization_name]").fill(HTML_BREAKOUT)
+    organization.locator("text=Use the address").click()
+    organization.locator("button[type=submit]").click()
+    organization.locator(".result.success").wait_for()
+    assert client.main.mailer.public_url() == live_url
+    page.set_input_files("#logo-file", TEMPLATES.parent / "static" / "logo.svg")
+    page.wait_for_selector("#logo-preview")
+    assert client.main.settings.logo().startswith(b"\x89PNG")
+
+    dates = page.locator("form", has=page.locator("[name=time_zone]"))
+    dates.locator("[name=time_zone]").select_option("Asia/Tokyo")
+    dates.locator("[name=date_format]").select_option("dots")
+    dates.locator("button[type=submit]").click()
+    dates.locator(".result.success").wait_for()
+    assert page.evaluate("[formatDate(0), formatDate(0, { time: false })]") == ["01.01.1970 09:00", "01.01.1970"]
+
+    # The chart counts a job on its own day in the chosen time zone.
+    for zone, day in ("Pacific/Kiritimati", "2"), ("Pacific/Pago_Pago", "1"):
+        page.evaluate("zone => { SETTINGS.time_zone = zone; chartRange = 'week'; }", zone)
+        assert page.evaluate("clockParts(new Date(Date.UTC(2026, 0, 1, 12))).day") == f"0{day}"
+        for period in "day", "week", "month":
+            assert page.evaluate("""period => {
+                chartRange = period;
+                jobHistory = [{ start: Math.floor(Date.now() / 900000) * 900, jobs: 3 }];
+                const all = chartPeriods();
+                return [all.at(-1).jobs, all.reduce((sum, p) => sum + p.jobs, 0)];
+            }""", period) == [3, 3]
+
+    page.goto(f"{live_url}/auth/logout")
+    page.wait_for_selector(".organization >> text=<img src=x")
+    assert page.evaluate("window.pwned") is None
+    assert errors == []

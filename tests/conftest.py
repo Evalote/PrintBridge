@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.mailer",
-               "app.printer_alerts", "app.printer_status", "app.rate_limit", "app.main"]
+               "app.printer_alerts", "app.printer_status", "app.rate_limit", "app.settings", "app.updates", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):
@@ -40,7 +40,12 @@ def _fresh_app(tmp_path, monkeypatch, env=None):
         sys.modules.pop(name, None)
         if pkg is not None:
             pkg.__dict__.pop(name.split(".")[1], None)
-    return importlib.import_module("app.main")
+    main = importlib.import_module("app.main")
+
+    def no_internet():
+        raise OSError("tests don't ask GitHub")
+    monkeypatch.setattr(main.updates, "fetch_latest", no_internet)
+    return main
 
 
 @pytest.fixture

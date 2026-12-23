@@ -1,0 +1,128 @@
+{# The System settings page. Each card is a form of its own; settings.js saves it. #}
+{% set s = system_settings %}
+{% set mail = s.mail %}
+{% macro save_row(label="Save") %}
+<div class="row"><button type="submit">{{ label }}</button><span class="result" role="status" hidden></span></div>
+{% endmacro %}
+<section class="page-section" id="page-settings">
+  <div class="page-header"><div><h1>System settings</h1><p class="sub">These apply to the whole server and everyone who uses it</p></div></div>
+  {% if not user %}
+  <div class="alert" role="alert">Create an account on the <a href="#local-users">Users</a> page first. Until then, anyone who can open this page could change these settings.</div>
+  {% endif %}
+  <fieldset class="settings-grid"{{ ' disabled' if not user }}>
+    <div>
+      <div class="card" id="mail-card">
+        <div class="card-header"><h3>{{ ui.icon("mail") }} Outgoing email</h3>
+          <span class="badge" id="mail-badge"><span class="dot"></span><span></span></span></div>
+        <p class="hint first">Used for password reset links and for alerts about offline printers. Your email provider's help pages list its SMTP settings. Many providers want an "app password" instead of your normal one.</p>
+        {% if mail.set_by_environment %}
+        <p class="note-box">{% if mail.state == "no_sender" %}The sender's address is missing: set <code>PRINTBRIDGE_SMTP_FROM</code> on the server.{% else %}Sends as {{ mail.sender }} through {{ mail.host }}.{% endif %} This was set up on the server itself with <code>PRINTBRIDGE_SMTP_</code> variables, so it can only be changed there. Remove them to set up email on this page instead.</p>
+        {% else %}
+        <form class="form" id="mail-form" onsubmit="saveMail(event)">
+          <div class="form-pair wide-first">
+            <label class="field">Mail server<input name="host" value="{{ mail.host }}" placeholder="smtp.example.com" autocapitalize="none" spellcheck="false" required></label>
+            <label class="field">Port<input name="port" type="number" min="1" max="65535" value="{{ mail.port }}"></label>
+          </div>
+          <label class="field">Encryption<select name="security" onchange="showMailPort()">
+            {% for value, label in [("starttls", "STARTTLS (most providers, port 587)"), ("ssl", "SSL/TLS (port 465)"), ("none", "None (only on your own network, port 25)")] %}
+            <option value="{{ value }}"{{ ' selected' if mail.security == value }}>{{ label }}</option>{% endfor %}
+          </select></label>
+          <div class="form-pair">
+            <label class="field">Username<input name="username" value="{{ mail.username }}" placeholder="Empty if it needs no sign-in" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+            <label class="field">Password<input name="password" type="password" autocomplete="new-password"></label>
+          </div>
+          <label class="field">Send from<input name="sender" type="email" value="{{ mail.sender }}" placeholder="Same as the username"></label>
+          <div class="row"><button type="submit">Save</button>
+            <button type="button" class="danger" id="mail-remove" onclick="removeMail()">Turn off email</button>
+            <span class="result" role="status" hidden></span></div>
+        </form>
+        {% endif %}
+        <form class="form divided" id="mail-test" onsubmit="sendTestEmail(event)">
+          <label class="field">Send a test message to<input id="email-test-to" type="email" value="{{ (user.email or '') if user else '' }}" required></label>
+          <div class="row"><button type="submit" class="secondary" id="email-test-button">Send test</button>
+            <span id="email-test-result" role="status" hidden></span></div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>{{ ui.icon("bell") }} Offline alerts</h3></div>
+        <p class="hint first">An email when a printer that used to answer goes silent.</p>
+        <p class="note-box" id="alerts-need-mail">Set up outgoing email first. Until then, no alerts are sent.</p>
+        {% if not s.automatic_checks %}<p class="note-box">This server doesn't check printers by itself (<code>PRINTBRIDGE_CHECK_SECONDS=0</code>), so it sends no alerts.</p>{% endif %}
+        <form class="form" onsubmit="saveSettings(event)">
+          <label class="check"><input type="checkbox" name="alerts_enabled"{{ ' checked' if s.alerts_enabled }}> Email when a printer goes offline</label>
+          <label class="field">Who gets them<select name="alerts_to" onchange="showAlertAddresses()">
+            <option value="admins">Every admin who has an email address</option>
+            <option value="addresses"{{ ' selected' if s.alerts_to == "addresses" }}>Only the addresses I enter</option>
+          </select></label>
+          <label class="field" id="alerts-addresses">Email addresses, separated by commas<input name="alerts_addresses" value="{{ s.alerts_addresses | join(', ') }}" placeholder="it@example.com, office@example.com"></label>
+          <label class="field">Minutes without an answer before the alert<input name="alerts_minutes" type="number" min="1" max="1440" value="{{ s.alerts_minutes }}" required></label>
+          {{ save_row() }}
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>{{ ui.icon("clock") }} Dates and times</h3></div>
+        <form class="form" onsubmit="saveSettings(event)">
+          <label class="field">Time zone<select name="time_zone">
+            <option value="">Each person's own</option>
+            {% for zone in settings.time_zones() %}<option{{ ' selected' if s.time_zone == zone }}>{{ zone }}</option>{% endfor %}
+          </select></label>
+          <label class="field">Date format<select name="date_format">
+            <option value="">Each person's own</option>
+            {% for id, format in settings.DATE_FORMATS.items() %}<option value="{{ id }}"{{ ' selected' if s.date_format == id }}>{{ format[1] }}</option>{% endfor %}
+          </select></label>
+          <p class="hint first">"Each person's own" follows their browser. Emails then use the server's time zone.</p>
+          {{ save_row() }}
+        </form>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="card-header"><h3>{{ ui.icon("building") }} Organization</h3></div>
+        <p class="hint first">Shown on the sign-in page and in emails.</p>
+        <form class="form" onsubmit="saveSettings(event)">
+          <label class="field">Name<input name="organization_name" maxlength="100" value="{{ s.organization_name }}" placeholder="e.g. Example School"></label>
+          <label class="field">This server's address<input name="public_url" type="url" maxlength="300" id="public-url" value="{{ s.public_url }}" placeholder="http://192.168.1.10:8000"{{ ' disabled' if s.public_url_from_environment }}></label>
+          <p class="hint first">{% if s.public_url_from_environment %}Set on the server with <code>PRINTBRIDGE_PUBLIC_URL</code>, so it can only be changed there.{% else %}As other computers open it. Links in emails start with it, and password reset links are off without it.{% endif %}
+            {% if not s.public_url_from_environment %}<button type="button" class="link small" id="use-this-address" onclick="useThisAddress()">Use the address I'm on now</button>{% endif %}</p>
+          {{ save_row() }}
+        </form>
+        <div class="form divided">
+          <strong>Logo</strong>
+          <div class="row">
+            <img class="org-logo" id="logo-preview" alt="Your logo" hidden>
+            <button type="button" class="secondary" onclick="document.getElementById('logo-file').click()">{{ ui.icon("upload") }} Choose a picture</button>
+            <button type="button" class="danger" id="logo-remove" onclick="saveLogo(null)">Remove</button>
+            <input type="file" id="logo-file" accept="image/*" hidden onchange="chooseLogo(this)">
+            <span class="result" id="logo-result" role="status" hidden></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>{{ ui.icon("key") }} Sign-in rules</h3></div>
+        <form class="form" onsubmit="saveSettings(event)">
+          <label class="field">Shortest password allowed<input name="password_min_length" type="number" min="8" max="64" value="{{ s.password_min_length }}" required></label>
+          <p class="hint first">For new passwords. The ones people have now keep working.</p>
+          <label class="field">Sign people out<select name="session_hours">
+            {% for hours, label in settings.SESSION_HOURS.items() %}<option value="{{ hours }}"{{ ' selected' if s.session_hours == hours }}>{{ label }}</option>{% endfor %}
+          </select></label>
+          <p class="hint first">A shorter time applies right away, so it can sign people out, including you.</p>
+          {{ save_row() }}
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3>{{ ui.icon("refresh") }} New versions</h3></div>
+        <p id="update-text" style="margin-top:0">This server runs version {{ app_version }}.</p>
+        <form class="form" onsubmit="saveSettings(event)">
+          <label class="check"><input type="checkbox" name="update_check"{{ ' checked' if s.update_check }}> Tell admins when a new version is out</label>
+          <p class="hint first">The server asks GitHub once a day. It sends nothing about you or your printers, and never updates by itself.</p>
+          {{ save_row() }}
+        </form>
+      </div>
+    </div>
+  </fieldset>
+</section>

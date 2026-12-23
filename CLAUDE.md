@@ -12,21 +12,23 @@ Explain commands for newcomers, prefer one-word entry points
 - Tests must stay green before any commit. Add a regression test with every bug fix.
 
 ## Layout
-- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/mailer.py` outgoing email (password resets, notifications) · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
+- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/mailer.py` outgoing email (password resets, notifications) · `app/settings.py` what admins set on the System settings page, with the defaults · `app/updates.py` new version notice · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
 - `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/driver_upload.py` turns .7z/.rar/.cab/.exe uploads and folders into a .zip · `app/rate_limit.py` failed-attempt limits · `app/printer_status.py` checks in a background thread whether printers are online (tests turn it off with `PRINTBRIDGE_CHECK_SECONDS=0`) · `app/printer_alerts.py` emails admins about printers that went offline
-- `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
+- `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `_settings.html` and `static/settings.js` the System settings page, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
 - `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers
 - `tests/` pytest suite · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
-- `/api/pair`, `/api/client/info`, `/device`, `/login`, `/forgot-password`, `/reset-password`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
+- `/api/pair`, `/api/client/info`, `/device`, `/login`, `/forgot-password`, `/reset-password`, `/branding/logo.png`, `/auth/*` are intentionally unauthenticated (agent has no human login). FastAPI's `/docs`, `/redoc` and `/openapi.json` are also public. Everything else: reads `require_login`, writes `require_admin`.
 - `POST /api/print-jobs` and `GET /api/agent/drivers/{id}` need the computer's own key (`require_device`). `/api/pair` gives it out once and only its hash is stored: never return `key_hash`, and use `require_device` for any other agent route.
 - Login is enforced only once an auth method exists (a sign-in add-on OR ≥1 user row of any provider OR leftover SSO env vars from 0.1.0); before that console is open. First account ever is forced admin. Never allow removing/demoting the last admin, or the last one who can still sign in (`check_admin_remains`). `serve.py --set-admin` is the way back in.
 - Local accounts sign in with a username or an email; `users.email` and `users.username` can both be NULL (not at once). Usernames never contain `@`. A session holds the account's `session_stamp`, which `store_password` changes, so a new password signs everyone else out.
-- Links in emails start with `PRINTBRIDGE_PUBLIC_URL`, never with the address in the request (it can be forged). The answer to a reset request must not show whether the account exists.
-- Return accounts only through `auth.public_user`; never `password_hash` or the other secret columns. Secrets (`SESSION_SECRET_KEY`, `PRINTBRIDGE_SMTP_PASSWORD`, GitHub tokens) come from env only — never commit, log, or paste them.
+- Links in emails start with `mailer.public_url()` (`PRINTBRIDGE_PUBLIC_URL` or the console setting), never with the address in the request (it can be forged). The answer to a reset request must not show whether the account exists.
+- Return accounts only through `auth.public_user`; never `password_hash` or the other secret columns. Secrets (`SESSION_SECRET_KEY`, GitHub tokens) come from env only — never commit, log, or paste them.
+- The mail password comes from env, or from the console (owner's request, 2026-12). Then it is in the file `mail_password` in the data folder, never in the database, and no route returns it. Changing the mail server, port, encryption or username must ask for it again, so it can't be sent to someone else's server. `PRINTBRIDGE_SMTP_HOST` in env turns off the console's mail settings.
+- Routes that change settings use `require_settings_admin`: an open server (no accounts yet) must not let anyone prepare a wrong address for reset links.
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision).

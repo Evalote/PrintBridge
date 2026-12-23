@@ -95,6 +95,11 @@ CREATE TABLE IF NOT EXISTS users (
     reset_expires_at REAL,
     UNIQUE(provider, provider_subject)
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 

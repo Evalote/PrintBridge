@@ -249,6 +249,28 @@ button:disabled { opacity: .55; cursor: default; }
 .hint { font-size: 12px; color: var(--text-muted); margin: 10px 0 0; }
 .hint code { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 11px; white-space: nowrap; }
 
+.hint.first { margin-top: 0; }
+.form > .hint { margin: -6px 0 0; }
+
+/* ---------- System settings ---------- */
+.settings-grid { border: none; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; align-items: start; max-width: 1100px; }
+.card > .hint.first { margin-bottom: 14px; }
+.form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form-pair.wide-first { grid-template-columns: 1fr 100px; }
+.form.divided { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.form.divided > strong { font-size: 13px; font-weight: 500; }
+label.check { display: flex; align-items: center; gap: 9px; font-size: 13px; }
+label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+.result, .row > .success, .row > .error { margin: 0; font-size: 13px; }
+.note-box { margin: 0 0 14px; padding: 9px 12px; border-radius: 8px; background: var(--amber-soft); color: var(--amber); font-size: 13px; }
+.organization { display: grid; justify-items: center; gap: 10px; text-align: center; margin-bottom: 20px; }
+.organization strong { font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.org-logo { display: block; max-width: 220px; max-height: 88px; }
+/* Many logos are dark, made for white paper. */
+[data-theme="dark"] .org-logo { background: #FFFFFF; padding: 8px; border-radius: 8px; }
+.login-card .organization + .brand { font-size: 15px; flex-direction: row; justify-content: center; gap: 7px; }
+.login-card .organization + .brand img { width: 26px; }
+
 .dropzone {
   display: grid; justify-items: center; gap: 3px; text-align: center; position: relative;
   padding: 22px 14px; border: 1.5px dashed var(--chart); border-radius: 10px;
@@ -314,6 +336,9 @@ button:disabled { opacity: .55; cursor: default; }
   td select { max-width: 185px; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form-row { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 800px) {
+  .settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
   .topbar { padding: 0 14px; }
