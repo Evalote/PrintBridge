@@ -9,7 +9,10 @@ listener = socket.create_server(("127.0.0.1", 0))
 def serve():
     while True:
         c, _ = listener.accept()
-        c.settimeout(10)
+        threading.Thread(target=handle, args=(c,), daemon=True).start()
+
+def handle(c):
+        c.settimeout(8)
         data = b""
         try:
             while d := c.recv(65536):
@@ -50,13 +53,13 @@ def raw(queue, data):
     w.EndPagePrinter(h); w.EndDocPrinter(h); w.ClosePrinter(h)
 
 ZPL = b"^XA^FO50,50^A0N,40,40^FDHello^FS^XZ\r\n"
-print("installed:", agent.install_windows("Standard", f"socket://127.0.0.1:{port}"))
-print(ps("'Hello label' | Out-Printer -Name Standard")); show("standard driver, normal print")
-raw("Standard", ZPL); show("standard driver, app sends ZPL")
+
+second = port
 r = agent.set_up_windows_printer("Generic", "Generic / Text Only", "127.0.0.1", port)
 print("generic:", r.returncode, r.stderr)
-print(ps("'Hello label' | Out-Printer -Name Generic")); show("Generic / Text Only, normal print")
 raw("Generic", ZPL); show("Generic / Text Only, app sends ZPL")
-print(ps("Get-Printer | Format-Table Name,DriverName,PortName,PrinterStatus; Get-PrintJob -PrinterName Standard; Get-PrinterPort | Format-Table Name,Description"))
-for uri in ("usb://Zebra/ZD421", "USB001", "lpd://10.0.0.5/q"):
-    print(uri, "->", agent.install_windows("U", agent.full_address(uri)))
+print(ps("'Hello label' | Out-Printer -Name Generic")); show("Generic / Text Only, normal print")
+print("installed:", agent.install_windows("Standard", f"socket://127.0.0.1:{port}"))
+raw("Standard", ZPL); show("standard driver, app sends ZPL")
+print(ps("'Hello label' | Out-Printer -Name Standard")); show("standard driver, normal print")
+print(ps("Get-PrintJob -PrinterName Generic; Get-PrintJob -PrinterName Standard"))
