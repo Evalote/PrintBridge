@@ -159,8 +159,10 @@
             <label class="field">Printer name<input id="p-name" placeholder="e.g. Office LaserJet" required></label>
             <label class="field">Location<input id="p-location" placeholder="e.g. Floor 2, Room 204"></label>
             <label class="field">Address<input id="p-uri" placeholder="e.g. ipp://192.168.1.50/ipp/print"></label>
+            <label class="field">Type<select id="p-kind"></select></label>
             <button type="submit">{{ ui.icon("plus") }} Add printer</button>
           </form>
+          <p class="hint"><strong>Label or receipt printer?</strong> Choose its type, and assign its maker's driver for Windows computers. Most Zebra printers use ZPL; the manual says which language yours understands. With a plain IP address, these types use port 9100.</p>
           <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). A plain IP address works too. Check the printer's network settings page or ask your network admin if you're not sure.</p>
         </div>
         {% endif %}
@@ -646,8 +648,8 @@ function renderPrinters(auto) {
 function exportPrinters() {
   // A leading = + - or @ would make a spreadsheet run the text as a formula.
   const cell = value => `"${String(value ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
-  const rows = [['Name', 'Location', 'Address', 'Driver', 'Status', 'Quick code'],
-    ...filteredPrinters().map(p => [p.name, p.location, p.printer_uri, p.assigned_driver_name, p.status, p.quick_code])];
+  const rows = [['Name', 'Type', 'Location', 'Address', 'Driver', 'Status', 'Quick code'],
+    ...filteredPrinters().map(p => [p.name, PRINTER_KINDS[p.kind], p.location, p.printer_uri, p.assigned_driver_name, p.status, p.quick_code])];
   const link = document.createElement('a');
   // The mark at the start tells Excel the file is UTF-8.
   link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
@@ -828,9 +830,27 @@ async function deleteUserAccount(id) {
   refreshAll();
 }
 
+const PRINTER_KINDS = {
+  office: 'Office printer',
+  zpl: 'Label printer: ZPL (most Zebra)',
+  epl: 'Label printer: EPL2 (older Zebra)',
+  cpcl: 'Label printer: CPCL (mobile Zebra)',
+  label: 'Other label or receipt printer',
+};
+
+function kindOptionsHtml(selected) {
+  return Object.entries(PRINTER_KINDS).map(([kind, text]) =>
+    `<option value="${kind}" ${kind === selected ? 'selected' : ''}>${text}</option>`).join('');
+}
+
 function printerKind(uri) {
   const scheme = (uri || '').split('://')[0].toLowerCase();
   return { ipp: 'IPP network printer', ipps: 'IPP network printer (encrypted)', socket: 'Raw socket' }[scheme] || '';
+}
+
+function labelDriverNote(p) {
+  return p.kind === 'office' || p.driver_id ? ''
+    : `<div class="note warn">${icon('alert-triangle')} Windows computers can't add this printer until its maker's driver is assigned.</div>`;
 }
 
 function printerRowHtml(p) {
@@ -842,7 +862,7 @@ function printerRowHtml(p) {
       <td><input id="edit-name-${p.id}" value="${escapeAttr(p.name)}" aria-label="Name" style="width:100%"></td>
       <td><input id="edit-location-${p.id}" value="${escapeAttr(p.location || '')}" aria-label="Location" style="width:100%"></td>
       <td><input id="edit-uri-${p.id}" class="mono" value="${escapeAttr(p.printer_uri || '')}" aria-label="Address" style="width:100%"></td>
-      <td colspan="2" class="muted small">Driver and status can't be changed while editing</td>
+      <td colspan="2"><select id="edit-kind-${p.id}" aria-label="Type">${kindOptionsHtml(p.kind)}</select><div class="note">Driver and status can't be changed while editing</div></td>
       <td>${code}</td>
       <td class="end"><div class="row-actions">
         <button onclick="saveEditPrinter(${p.id})">Save</button>
@@ -852,7 +872,7 @@ function printerRowHtml(p) {
   }
 
   const driverCell = IS_ADMIN
-    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" aria-label="Driver">${driverOptionsHtml(p)}</select>${driverModelHtml(p)}`
+    ? `<select onchange="setPrinterDriver(${p.id}, this.value)" aria-label="Driver">${driverOptionsHtml(p)}</select>${driverModelHtml(p)}${labelDriverNote(p)}`
     : escapeHtml(p.assigned_driver_name) || '<span class="muted">None</span>';
 
   const actionsCell = IS_ADMIN
@@ -863,7 +883,7 @@ function printerRowHtml(p) {
 
   return `
     <tr>
-      <td><div class="item"><span class="item-icon">${icon('printer')}</span><div><strong>${escapeHtml(p.name)}</strong><div class="note">${printerKind(p.printer_uri)}</div></div></div></td>
+      <td><div class="item"><span class="item-icon">${icon('printer')}</span><div><strong>${escapeHtml(p.name)}</strong><div class="note">${p.kind === 'office' ? printerKind(p.printer_uri) : PRINTER_KINDS[p.kind]}</div></div></div></td>
       <td>${p.location ? `<span class="tag">${icon('map-pin')} ${escapeHtml(p.location)}</span>` : '—'}</td>
       <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
@@ -897,6 +917,7 @@ async function saveEditPrinter(id) {
   const name = document.getElementById(`edit-name-${id}`).value.trim();
   const location = document.getElementById(`edit-location-${id}`).value.trim();
   const printer_uri = document.getElementById(`edit-uri-${id}`).value.trim();
+  const kind = document.getElementById(`edit-kind-${id}`).value;
 
   if (!name) {
     alert("Printer name can't be empty.");
@@ -905,7 +926,7 @@ async function saveEditPrinter(id) {
 
   const res = await fetch(`/api/printers/${id}`, {
     method: 'PATCH', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name, location, printer_uri})
+    body: JSON.stringify({name, location, printer_uri, kind})
   });
 
   if (!res.ok) {
@@ -930,10 +951,11 @@ async function addPrinter(e) {
   const name = document.getElementById('p-name').value.trim();
   const location = document.getElementById('p-location').value.trim();
   const printer_uri = document.getElementById('p-uri').value.trim();
+  const kind = document.getElementById('p-kind').value;
   if (!name) return;
   const res = await fetch('/api/printers', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name, location, printer_uri})
+    body: JSON.stringify({name, location, printer_uri, kind})
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -943,6 +965,7 @@ async function addPrinter(e) {
   document.getElementById('p-name').value = '';
   document.getElementById('p-location').value = '';
   document.getElementById('p-uri').value = '';
+  document.getElementById('p-kind').value = 'office';
   refreshAll();
 }
 
@@ -1129,6 +1152,7 @@ for (const [event, over] of [['dragover', true], ['dragleave', false], ['drop', 
 }
 dropzone?.addEventListener('dragover', e => e.preventDefault());  // tells the browser that dropping is allowed
 dropzone?.addEventListener('drop', dropFiles);
+if (IS_ADMIN) document.getElementById('p-kind').innerHTML = kindOptionsHtml('office');
 showThemeButton();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showThemeButton);
 if (location.hash) showPage(location.hash.slice(1));

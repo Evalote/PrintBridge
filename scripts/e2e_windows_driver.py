@@ -81,13 +81,13 @@ def main():
         [*server_command, "--host", "127.0.0.1", "--port", str(server_port)],
         cwd=ROOT, env={**os.environ, "PRINTBRIDGE_DATA_DIR": data_dir})
 
-    def add_and_run(name: str, content: bytes, *options: str, kind: str = "zip") -> str:
+    def add_and_run(name: str, content: bytes, *options: str, kind: str = "zip", printer_kind: str = "office") -> str:
         driver = httpx.post(f"{base}/api/drivers", data={"vendor": "Test"}, timeout=60,
                             files={"file": (f"{name}.{kind}", content)}).json()
         assert MODEL in driver["windows_models"], driver
         known = {p["name"]: p for p in httpx.get(f"{base}/api/printers").json()}
         printer = known.get(name) or httpx.post(f"{base}/api/printers", json={
-            "name": name, "printer_uri": f"socket://127.0.0.1:{printer_port}"}).json()
+            "name": name, "printer_uri": f"socket://127.0.0.1:{printer_port}", "kind": printer_kind}).json()
         httpx.post(f"{base}/api/printers/{printer['id']}/driver",
                    json={"driver_id": driver["id"], "driver_model": MODEL}).raise_for_status()
         result = subprocess.run(
@@ -124,6 +124,14 @@ def main():
         assert MODEL not in {driver_of(q) for q in ("Unknown", "Unapproved", "Changed", "Unsigned")}
         print("OK: unknown-publisher, changed and unsigned packages are refused without a prompt")
         print("Fallback queue driver:", repr(driver_of("Changed")))
+
+        # A label printer can't print what the standard driver sends, so it gets none.
+        out = add_and_run("Label", package(folder, {"pbtest.cat": None}), *approve, printer_kind="zpl")
+        assert "Not installed:" in out and "it isn't signed" in out and "0 installed, 1 failed" in out
+        assert driver_of("Label") == "", "a label printer was added with the standard driver"
+        out = add_and_run("Label", package(folder), *approve, printer_kind="zpl")
+        assert "using the vendor driver" in out and driver_of("Label") == MODEL
+        print("OK: a label printer is only added with its own driver")
 
         # Vendors often ship files compressed, with the last letter replaced by "_".
         small = folder.parent / "pbtest.gp_"

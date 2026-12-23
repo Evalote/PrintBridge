@@ -2,11 +2,13 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -185,11 +187,17 @@ def require_device(request: Request) -> dict:
 
 # ---------- Pydantic models ----------
 
+# "label" is any label or receipt printer; the others are label printers whose
+# language the agent has a driver for on Linux. Must match LABEL_KINDS in the agent.
+PrinterKind = Literal["office", "zpl", "epl", "cpcl", "label"]
+
+
 class PrinterCreate(BaseModel):
     name: str
     location: str = ""
     driver: str = ""
     printer_uri: str = ""
+    kind: PrinterKind = "office"
 
 
 class PairRequest(BaseModel):
@@ -215,6 +223,7 @@ class PrinterUpdate(BaseModel):
     name: str | None = None
     location: str | None = None
     printer_uri: str | None = None
+    kind: PrinterKind = "office"  # only used when it is sent
 
 
 class PrintJobReport(BaseModel):
@@ -272,14 +281,23 @@ def check_printer_name(conn, name: str | None, printer_id: int | None = None):
                 "so add something like the room or floor."))
 
 
+def check_printer_address(address: str | None):
+    """USB001 looks like a host name, so computers would add a printer that never prints."""
+    if re.fullmatch(r"(usb|lpt|com|dot4_)\d+:?", (address or "").strip(), re.IGNORECASE):
+        raise HTTPException(status_code=422, detail=(
+            f"{address.strip()} is a port on one computer, not a network address. "
+            "Printers connected by USB can't be shared this way yet."))
+
+
 @app.post("/api/printers")
 def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         check_printer_name(conn, payload.name)
+        check_printer_address(payload.printer_uri)
         code = db.generate_code()
         cur = conn.execute(
-            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, created_at) VALUES (?, ?, ?, 'online', ?, ?, ?)",
-            (payload.name, payload.location, payload.driver, code, payload.printer_uri, time.time()),
+            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'online', ?, ?, ?, ?)",
+            (payload.name, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
         )
         return {"id": cur.lastrowid, **payload.dict(), "status": "online", "quick_code": code}
 
@@ -298,6 +316,8 @@ def update_printer(printer_id: int, payload: PrinterUpdate, _user: dict = Depend
         # An unchanged name is fine, so older printers with similar names stay editable.
         if "name" in updates and updates["name"] != existing["name"]:
             check_printer_name(conn, updates["name"], printer_id)
+        if "printer_uri" in updates:
+            check_printer_address(updates["printer_uri"])
 
         set_clause = ", ".join(f"{key} = ?" for key in updates)
         values = list(updates.values()) + [printer_id]
@@ -394,7 +414,7 @@ def describe_driver(driver) -> dict:
 def package_for_agent(conn, printer) -> dict | None:
     """What the agent needs to install the printer's assigned driver, or None if
     no driver is assigned. `problem` is set when the package can't be installed
-    automatically; the agent then says why and uses the standard driver."""
+    automatically; the agent then says why, and uses the standard driver for an office printer."""
     driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (printer["driver_id"],)).fetchone()
     if not driver:
         return None

@@ -51,6 +51,11 @@ cmdlets with the "Microsoft IPP Class Driver". If the admin assigned a
 vendor driver, it tries that first. Older printers that don't speak IPP need
 one.
 
+**Label and receipt printers** are different, because they can't print what the
+standard drivers send. If the admin chose such a type, Windows only uses the
+assigned vendor driver, and Linux uses the label driver that comes with CUPS.
+See [`docs/VENDOR_DRIVERS.md`](../docs/VENDOR_DRIVERS.md#label-and-receipt-printers).
+
 Some vendors sign their drivers themselves. The agent then shows the
 publisher's name and asks `Install it? [y/N]`. If you answer no, it uses the
 standard driver. Run it again later to switch the same printer over.
