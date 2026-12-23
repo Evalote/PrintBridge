@@ -14,7 +14,8 @@ installs vendor drivers on Windows only. Read
 
 - `app/main.py` — FastAPI app: pages, API routes and permission checks
 - `app/database.py` — SQLite schema and automatic column upgrades
-- `app/auth.py` — local accounts, Google/Microsoft SSO and roles (see [`SSO_SETUP.md`](SSO_SETUP.md))
+- `app/auth.py` — accounts, passwords and roles
+- `app/addons.py` — loads optional add-ons, such as another way to sign in
 - `app/driver_inspect.py` — zip unpacking and driver version detection
 - `app/templates/` — admin console, sign-in page and pairing test page
 - `agent/printbridge_agent.py` — the client agent (see [`agent/README.md`](agent/README.md))
@@ -86,12 +87,35 @@ exists. Before you share its address:
    always an admin, whatever role you pick.
 2. Sign in with it. From now on the console requires sign-in.
 3. Set `SESSION_SECRET_KEY` to a long random value, so people stay signed in
-   when the server restarts (see [`SSO_SETUP.md`](SSO_SETUP.md)).
+   when the server restarts. This command makes one:
+   ```bash
+   python3 -c "import secrets; print(secrets.token_hex(32))"
+   ```
 
 There are two roles. An **admin** can change everything. A **user** can view
 printers (including their quick codes), drivers, devices and job counts, but
 can't change anything or see the Users page. Role changes and account removals
 take effect immediately, even for someone who is signed in.
+
+### If no admin can sign in
+
+This happens when the only admin forgot their password, or when the server used
+Google or Microsoft sign-in. That was part of version 0.1.0 and isn't in the
+versions after it. The server stays closed until an admin can sign in again.
+
+On the computer that runs the server, give an admin a new password. Use the email
+the admin already has, or a new one. The command asks for the password:
+
+- **Docker:** `docker exec -it printbridge python -m app.serve --set-admin you@example.com`
+- **Downloaded server:** open a terminal in its folder and add
+  `--set-admin you@example.com` after the program's name
+- **From source:** `venv/bin/python -m app.serve --set-admin you@example.com`
+  (Windows: `venv\Scripts\python` instead of `venv/bin/python`)
+
+If you start the server with your own `PRINTBRIDGE_DATA_DIR` or `--data-dir`,
+use the same one here. Everyone else who used Google or Microsoft needs a new
+account, which an admin creates on the Users page after removing the old one.
+Printers, quick codes and connected computers aren't affected.
 
 ## Configuration
 
@@ -101,8 +125,7 @@ All settings are environment variables, and all are optional.
 |---|---|
 | `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
 | `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in |
-| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` | Microsoft sign-in |
+| `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
 
 ## Try the core flow, including real installation
 
@@ -179,8 +202,8 @@ the assignment is only a record for now.
 
 - The agent installs assigned vendor drivers on Windows only. See
   [`docs/VENDOR_DRIVERS.md`](docs/VENDOR_DRIVERS.md).
-- Google and Microsoft sign-in have only been tested against a local fake
-  provider. See [`SSO_SETUP.md`](SSO_SETUP.md).
+- People sign in with a PrintBridge account. Google and Microsoft sign-in are
+  planned as an optional add-on for businesses.
 - A printer's status always reads "online". The server doesn't check it.
 - Storage is SQLite and local files, on one server.
 

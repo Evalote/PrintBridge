@@ -167,7 +167,7 @@ def connect(text: str) -> Server:
 
 class BrowserSignIn:
     """Signs in with Google or Microsoft in the person's own browser. The
-    server hands the result to this computer only; see app/desktop_login.py."""
+    server hands the result to this computer only; see app/addons.py."""
 
     PAGE = ("<!doctype html><meta charset=utf-8><title>PrintBridge</title>"
             "<body style='font:16px system-ui;text-align:center;padding-top:20vh'>"

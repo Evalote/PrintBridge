@@ -14,16 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
-from authlib.integrations.base_client.errors import OAuthError
-from joserfc.errors import JoseError
 
 from . import __version__
+from . import addons
 from . import database as db
 from . import driver_inspect
 from . import driver_package
 from . import driver_upload
 from . import auth
-from . import desktop_login
 from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
@@ -55,7 +53,6 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 # is looser because an office can share one address, and it stops one machine
 # from trying a common password against many accounts.
 login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
-desktop_logins = desktop_login.OneTimeCodes()
 login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
 pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
 
@@ -79,6 +76,9 @@ def on_startup():
     db.init_db()
     describe_older_uploads()
     name_older_uploads()
+    if auth.nobody_can_manage():
+        logger.warning("No admin can sign in. Run 'python -m app.serve --set-admin <email>' to fix that; "
+                       "see 'If no admin can sign in' in README.md.")
 
 
 def describe_older_uploads():
@@ -128,10 +128,9 @@ def current_user(request: Request) -> dict | None:
 
 def require_login(request: Request) -> dict:
     """FastAPI dependency for protecting API routes. If no auth method is
-    set up at all — no SSO provider configured, and no local account
-    created — access stays open (matches how this always worked, so a
+    set up at all — no add-on for signing in, and no account created — access stays open (matches how this always worked, so a
     fresh install isn't locked out before anyone's set up a login method).
-    Once EITHER an SSO provider or a local account exists, this enforces a
+    Once there is either, this enforces a
     real session. Returns a normal 401 JSON response when unauthenticated —
     NOT a redirect, since a redirect here would hand fetch() calls an HTML
     login page where JSON was expected."""
@@ -151,12 +150,6 @@ def require_admin(request: Request) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return user
-
-
-def start_session(request: Request, user: dict):
-    request.session["user"] = {
-        key: user[key] for key in ("id", "email", "name", "picture", "provider", "role")
-    }
 
 
 def hash_device_key(key: str) -> str:
@@ -235,11 +228,6 @@ class PrintJobReport(BaseModel):
 class LocalLoginRequest(BaseModel):
     email: str
     password: str
-
-
-class DesktopSessionRequest(BaseModel):
-    code: str
-    verifier: str
 
 
 class LocalUserCreate(BaseModel):
@@ -776,7 +764,7 @@ def admin_page(request: Request):
     return templates.TemplateResponse(request, "admin.html", {
         "user": user,
         "user_role": effective_role,
-        "providers": auth.configured_providers(),
+        "sign_in_methods": addons.sign_in_methods,
     })
 
 
@@ -790,94 +778,10 @@ def login_page(request: Request, error: str | None = None):
     if current_user(request):
         return RedirectResponse(url="/")
     return templates.TemplateResponse(request, "login.html", {
-        "providers": auth.configured_providers(),
+        "sign_in_methods": addons.sign_in_methods,
+        "nobody_can_manage": auth.nobody_can_manage(),
         "error": error,
     })
-
-
-@app.get("/auth/login/{provider}")
-async def auth_login(request: Request, provider: str):
-    if provider not in auth.configured_providers():
-        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
-    request.session.pop("desktop", None)  # left over from an abandoned desktop sign-in
-    client = auth.oauth.create_client(provider)
-    redirect_uri = str(request.url_for("auth_callback", provider=provider))
-    return await client.authorize_redirect(request, redirect_uri)
-
-
-# The desktop app can't show Google's or Microsoft's sign-in page itself (Google
-# refuses that), so it opens this address in the person's browser. Afterwards
-# the callback below sends a one-time code to the app, which listens on this
-# computer only (127.0.0.1), and the app trades it for a session. The code is
-# useless without the secret that `challenge` was made from.
-@app.get("/auth/desktop/{provider}")
-async def auth_desktop(
-    request: Request,
-    provider: str,
-    port: int = Query(ge=1024, le=65535),
-    challenge: str = Query(pattern=r"^[0-9a-f]{64}$"),
-):
-    if provider not in auth.configured_providers():
-        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
-    request.session["desktop"] = {"port": port, "challenge": challenge}
-    client = auth.oauth.create_client(provider)
-    redirect_uri = str(request.url_for("auth_callback", provider=provider))
-    # Always ask which account, so opening the app never signs someone in silently.
-    return await client.authorize_redirect(request, redirect_uri, prompt="select_account")
-
-
-@app.post("/auth/desktop-session")
-def auth_desktop_session(payload: DesktopSessionRequest, request: Request):
-    user_id = desktop_logins.redeem(payload.code, payload.verifier)
-    user = auth.get_user(user_id) if user_id is not None else None
-    if not user:
-        raise HTTPException(status_code=401, detail="This sign-in has expired. Try again.")
-    start_session(request, user)
-    return {"success": True}
-
-
-@app.get("/auth/callback/{provider}")
-async def auth_callback(request: Request, provider: str):
-    if provider not in auth.configured_providers():
-        raise HTTPException(status_code=404, detail=f"'{provider}' isn't configured on this server")
-
-    desktop = request.session.pop("desktop", None)
-    client = auth.oauth.create_client(provider)
-    try:
-        token = await client.authorize_access_token(
-            request, claims_options=await auth.id_token_claims_options(client))
-    except OAuthError as e:
-        # Covers CSRF state mismatches, expired/reused authorization codes,
-        # and similar — anything where the callback doesn't check out
-        # cleanly. Send back to login with a plain-language reason rather
-        # than a raw 500/traceback.
-        return RedirectResponse(url=f"/login?error={e.error}")
-    except JoseError as e:
-        # The ID token didn't check out: wrong issuer, audience, signature...
-        logger.warning("Rejected the ID token from %s: %s", provider, e)
-        return RedirectResponse(url="/login?error=invalid_id_token")
-
-    claims = token.get("userinfo")
-    if not claims:
-        # authlib only sets `userinfo` after validating the ID token (signature,
-        # issuer, audience, nonce). If it's absent, fail closed rather than
-        # trusting an unvalidated token.
-        return RedirectResponse(url="/login?error=missing_id_token")
-
-    try:
-        user = auth.upsert_user_from_claims(provider, claims)
-    except auth.EmailAlreadyUsed:
-        return RedirectResponse(url="/login?error=email_already_used")
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    if desktop:
-        # The desktop app asked, so the app gets signed in and this browser doesn't.
-        code = desktop_logins.issue(user["id"], desktop["challenge"])
-        return RedirectResponse(url=f"http://127.0.0.1:{desktop['port']}/?code={code}")
-
-    start_session(request, user)
-    return RedirectResponse(url="/")
 
 
 @app.get("/auth/logout")
@@ -901,7 +805,7 @@ def auth_login_local(payload: LocalLoginRequest, request: Request):
     login_address_limiter.succeeded(address)
     login_account_limiter.succeeded(account, forget_failures=True)
 
-    start_session(request, user)
+    auth.start_session(request, user)
     return {"success": True}
 
 
@@ -960,10 +864,10 @@ def delete_user(user_id: int, _user: dict = Depends(require_admin)):
         if not existing:
             raise HTTPException(status_code=404, detail="User not found")
 
-        if existing["role"] == "admin":
-            admin_count = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
-            if admin_count <= 1:
-                raise HTTPException(status_code=400, detail="Can't remove the last admin — promote someone else first")
+        try:
+            auth.check_admin_remains(conn, existing)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         return {"deleted": True, "id": user_id}
@@ -977,3 +881,6 @@ def update_user_role(user_id: int, payload: RoleUpdate, _user: dict = Depends(re
         raise HTTPException(status_code=400, detail=str(e))
     user.pop("password_hash", None)
     return user
+
+
+addons.load(app)

@@ -3,7 +3,7 @@
 ## Loop (everyday)
 `make test` → edit → `make test` → push a branch → `pb-update <branch>` on the test VM → pull request.
 Layers, fastest first:
-1. **Unit/API** — `make test`, offline, ~10 s. Fake OIDC provider covers SSO without Google/Microsoft.
+1. **Unit/API** — `make test`, offline, ~10 s.
 2. **Browser** — `tests/test_admin_ui.py` checks in Chromium that crafted names can't run script; it is skipped unless you run `pip install playwright && playwright install chromium` in the venv (or set `CHROMIUM_PATH`).
 3. **Real CUPS** — `make e2e-cups` on the test VM or another Linux machine: the real agent installs a virtual IPP printer, prints a page and reports the job.
 4. **Test VM** — [`TEST_VM.md`](TEST_VM.md): the Docker build of any branch, plus virtual printers other computers can print to.
