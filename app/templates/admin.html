@@ -140,9 +140,10 @@
           <div class="toolbar">
             <div class="search">{{ ui.icon("search") }}<input type="search" id="printers-search" oninput="render()" placeholder="Search printers…" aria-label="Search printers by name, location, address or code"></div>
             <select id="printers-status" onchange="render()" aria-label="Filter by status">
-              <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option>
+              <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option><option value="unknown">Unknown</option>
             </select>
             <select id="printers-driver" onchange="render()" aria-label="Filter by driver"></select>
+            {% if user_role == 'admin' %}<button class="secondary" id="check-printers" onclick="checkPrinters()" title="Check now whether each printer is online">{{ ui.icon("refresh") }} <span>Check now</span></button>{% endif %}
             <button class="secondary" onclick="exportPrinters()">{{ ui.icon("download") }} Export</button>
           </div>
           <div class="table-wrap">
@@ -499,11 +500,13 @@ function render({ auto = false } = {}) {
 }
 
 function renderDashboard(auto) {
-  const online = printersCache.filter(p => p.status === 'online').length;
+  const withStatus = status => printersCache.filter(p => p.status === status).length;
+  const unknown = withStatus('unknown');
   const active = devicesCache.filter(d => d.status === 'active').length;
   const installable = driversCache.filter(d => !d.problem).length;
   setText('stat-printers', printersCache.length);
-  setText('stat-printers-sub', printersCache.length ? `${online} online, ${printersCache.length - online} offline` : 'None added yet');
+  setText('stat-printers-sub', printersCache.length
+    ? `${withStatus('online')} online, ${withStatus('offline')} offline${unknown ? `, ${unknown} unknown` : ''}` : 'None added yet');
   setText('stat-devices', devicesCache.length);
   setText('stat-devices-sub', devicesCache.length ? `${active} with access` : 'None connected yet');
   setText('stat-drivers', driversCache.length);
@@ -853,6 +856,29 @@ function labelDriverNote(p) {
     : `<div class="note warn">${icon('alert-triangle')} Windows computers can't add this printer until its maker's driver is assigned.</div>`;
 }
 
+function printerStatusHtml(p) {
+  const label = { online: 'Online', offline: 'Offline' }[p.status] || 'Unknown';
+  const note = p.status === 'offline'
+    ? (p.last_online_at ? `Last answered: ${timeAgo(p.last_online_at)}` : "Hasn't answered yet")
+    : p.checked_at ? escapeHtml(p.status_detail) : 'Not checked yet';
+  return `<span class="badge ${p.status}"><span class="dot"></span>${label}</span>${note ? `<div class="note">${note}</div>` : ''}`;
+}
+
+async function checkPrinters() {
+  const button = document.getElementById('check-printers'), label = button.querySelector('span');
+  button.disabled = true;
+  label.textContent = 'Checking…';
+  try {
+    const res = await fetch('/api/printers/check', { method: 'POST' });
+    if (!res.ok) throw new Error(`the server answered ${res.status}`);
+    await refreshAll();
+  } catch (error) {
+    alert(`Couldn't check the printers: ${error.message}`);
+  }
+  button.disabled = false;
+  label.textContent = 'Check now';
+}
+
 function printerRowHtml(p) {
   const code = `<button class="code-chip mono" onclick="copyCode('${p.quick_code}', this)" title="Click to copy"><span class="copy-label">${p.quick_code}</span>${icon('copy')}</button>`;
 
@@ -887,7 +913,7 @@ function printerRowHtml(p) {
       <td>${p.location ? `<span class="tag">${icon('map-pin')} ${escapeHtml(p.location)}</span>` : '—'}</td>
       <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
-      <td><span class="badge ${p.status}"><span class="dot"></span>${p.status === 'online' ? 'Online' : 'Offline'}</span></td>
+      <td>${printerStatusHtml(p)}</td>
       <td>${code}</td>
       <td class="end"><div class="row-actions">${actionsCell}</div></td>
     </tr>`;

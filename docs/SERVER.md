@@ -92,7 +92,24 @@ All settings are environment variables, and all are optional.
 |---|---|
 | `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
 | `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
+| `PRINTBRIDGE_CHECK_SECONDS` | Seconds between checks of whether printers are online, at least 10. Default: 60. `0` turns the automatic check off |
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
+
+## Is a printer online?
+
+Once a minute, the server opens a connection to each printer and closes it again
+without sending anything. **Check now** on the Printers page does the same right away.
+
+- **Online:** the printer answered. That doesn't mean it has paper or toner.
+- **Offline:** it didn't answer. It may be switched off, or a firewall may keep
+  the server from reaching it.
+- **Unknown:** it has no address, the server can't find its name, or it
+  hasn't been checked yet. Names that end in `.local` often don't work when the
+  server runs in Docker, so use the printer's IP address.
+
+With one of the usual printer ports, or none, in the address, the server also
+tries ports 9100, 631 and 80, because a printer that is busy printing may refuse
+the first one. With any other port, it tries only that one.
 
 ## Security limits
 
@@ -111,7 +128,6 @@ All settings are environment variables, and all are optional.
 
 ## Other limits
 
-- A printer's status always reads "online". The server doesn't check it.
 - Storage is SQLite and local files, on one server.
 
 ## Driver details and assignment

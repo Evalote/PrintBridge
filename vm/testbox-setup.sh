@@ -22,7 +22,10 @@ rm -f "$OUT/ready.txt"
 
 cat > /usr/local/bin/pb-save-raw-job <<SCRIPT
 #!/bin/sh
-exec cat > "$OUT/raw/job-\$(date +%Y%m%d-%H%M%S)-\$\$.prn"
+file="$OUT/raw/job-\$(date +%Y%m%d-%H%M%S)-\$\$.prn"
+cat > "\$file"
+# The server's online check connects without sending anything.
+[ -s "\$file" ] || rm "\$file"
 SCRIPT
 chmod 755 /usr/local/bin/pb-save-raw-job
 

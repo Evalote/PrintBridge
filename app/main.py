@@ -23,6 +23,7 @@ from . import database as db
 from . import driver_inspect
 from . import driver_package
 from . import driver_upload
+from . import printer_status
 from . import auth
 from . import rate_limit
 
@@ -58,6 +59,8 @@ login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
 login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
 pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
 
+status_checker = printer_status.Checker()
+
 
 def client_address(request: Request) -> str:
     return rate_limit.client_key(request.client.host if request.client else None)
@@ -81,6 +84,12 @@ def on_startup():
     if auth.nobody_can_manage():
         logger.warning("No admin can sign in. Run 'python -m app.serve --set-admin <email>' to fix that; "
                        "see 'If no admin can sign in' in docs/SERVER.md.")
+    status_checker.start()
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    status_checker.stop()
 
 
 def describe_older_uploads():
@@ -296,10 +305,18 @@ def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin))
         check_printer_address(payload.printer_uri)
         code = db.generate_code()
         cur = conn.execute(
-            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'online', ?, ?, ?, ?)",
+            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?)",
             (payload.name, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
         )
-        return {"id": cur.lastrowid, **payload.dict(), "status": "online", "quick_code": code}
+    status_checker.check_soon()
+    return {"id": cur.lastrowid, **payload.dict(), "status": "unknown", "quick_code": code}
+
+
+@app.post("/api/printers/check")
+def check_printers(_user: dict = Depends(require_admin)):
+    """Checks every printer now, and answers when that is done."""
+    printer_status.check_all()
+    return {"checked": True}
 
 
 @app.patch("/api/printers/{printer_id}")
@@ -319,12 +336,20 @@ def update_printer(printer_id: int, payload: PrinterUpdate, _user: dict = Depend
         if "printer_uri" in updates:
             check_printer_address(updates["printer_uri"])
 
+        address_changed = "printer_uri" in updates and updates["printer_uri"] != existing["printer_uri"]
+        if address_changed:
+            # What is known about the old address says nothing about the new one.
+            updates |= {"status": "unknown", "status_detail": None, "checked_at": None,
+                        "last_online_at": None, "offline_since": None}
+
         set_clause = ", ".join(f"{key} = ?" for key in updates)
         values = list(updates.values()) + [printer_id]
         conn.execute(f"UPDATE printers SET {set_clause} WHERE id = ?", values)
 
-        updated = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
-        return dict(updated)
+        updated = dict(conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone())
+    if address_changed:
+        status_checker.check_soon()
+    return updated
 
 
 @app.delete("/api/printers/{printer_id}")
