@@ -369,7 +369,7 @@ def test_raw_port_rejects(uri):
 
 def test_linux_and_mac_keep_their_current_install(monkeypatch, capsys):
     monkeypatch.setattr(agent.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri: "q")
+    monkeypatch.setattr(agent, "install_linux_or_mac", lambda name, uri, kind: "q")
     assert agent.install_printer(job(GOOD), "http://s", "KEY") == "q"
     assert "only installs those on Windows" in capsys.readouterr().out
 
@@ -435,3 +435,70 @@ def test_person_is_asked_about_the_publisher(monkeypatch, answer, installed):
     monkeypatch.setattr(agent.sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
     monkeypatch.setattr("builtins.input", lambda prompt: answer)
     assert agent.publisher_is_approved("Brother", None) is installed
+
+
+# Label and receipt printers can't print what the standard driver sends.
+
+def label_job(kind="zpl", uri="192.168.1.50", **changes):
+    return {**job(GOOD, **changes), "printer_uri": uri, "kind": kind}
+
+
+def test_label_printer_uses_its_driver(windows, serve):
+    serve(GOOD)
+    assert agent.install_printer(label_job(), "http://s", "KEY") == "Front_Desk"
+    [(_, options)] = windows.commands
+    assert options["env"]["PB_DRIVER"] == PS and options["env"]["PB_TCP"] == "9100"
+
+
+def test_label_printer_never_gets_the_standard_driver(windows, serve, capsys):
+    """Regression: the client said "Installed", but labels never printed."""
+    serve(GOOD)
+    assert agent.install_printer(label_job(problem="none is chosen"), "http://s", "KEY") is None
+    assert "Not installed: none is chosen" in capsys.readouterr().out
+    assert agent.install_printer({**label_job("label"), "driver_package": None}, "http://s", "KEY") is None
+    assert "needs its maker's driver" in capsys.readouterr().out
+    assert windows.commands == []
+
+
+@pytest.mark.parametrize("address", ["USB001", "lpt1:", " COM3 "])
+def test_usb_port_is_not_taken_for_a_host(windows, capsys, address):
+    assert agent.install_printer({"name": "P", "printer_uri": address}) is None
+    assert "not a network address" in capsys.readouterr().out and windows.commands == []
+
+
+@pytest.mark.parametrize("address, expected", [
+    ("192.168.1.50", "socket://192.168.1.50:9100"),
+    ("192.168.1.50:6101", "socket://192.168.1.50:6101"),
+    ("zebra.lan:631", "ipp://zebra.lan/ipp/print"),
+    ("ipp://zebra.lan/ipp/print", "ipp://zebra.lan/ipp/print"),
+])
+def test_label_printer_address(address, expected):
+    assert agent.full_address(address, "zpl") == expected
+
+
+@pytest.mark.parametrize("kind, broken, models", [
+    ("zpl", (), ["drv:///sample.drv/zebra.ppd"]),
+    ("epl", (), ["drv:///sample.drv/zebraep2.ppd"]),
+    ("cpcl", (), ["drv:///sample.drv/zebracpl.ppd"]),
+    ("zpl", ("drv:///sample.drv/zebra.ppd",), ["drv:///sample.drv/zebra.ppd", "raw"]),
+    ("label", (), ["raw"]),
+])
+def test_label_printer_on_linux(monkeypatch, capsys, kind, broken, models):
+    tried = []
+
+    def lpadmin(queue, uri, model):
+        tried.append(model)
+        assert uri == "socket://192.168.1.50:9100"
+        return subprocess.CompletedProcess([], int(model in broken), "", "no such driver")
+    monkeypatch.setattr(agent.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(agent.shutil, "which", lambda name: name)
+    monkeypatch.setattr(agent, "run_lpadmin", lpadmin)
+    assert agent.install_printer({"name": "Zebra", "printer_uri": "192.168.1.50", "kind": kind}) == "Zebra"
+    assert tried == models
+    assert ("without a driver" in capsys.readouterr().out) == (models[-1] == "raw")
+
+
+def test_printer_types_match_the_server():
+    from typing import get_args
+    from app import main
+    assert set(get_args(main.PrinterKind)) == {"office", *agent.LABEL_KINDS}

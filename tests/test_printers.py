@@ -64,3 +64,27 @@ def test_delete_printer_with_jobs_and_devices(client):
     assert client.delete(f"/api/printers/{p['id']}").status_code == 200
     assert client.get("/api/printers").json() == []
     assert client.delete(f"/api/printers/{p['id']}").status_code == 404
+
+
+def test_printer_type_is_stored_and_sent_to_computers(client):
+    office = client.post("/api/printers", json={"name": "Office"}).json()
+    label = client.post("/api/printers", json={"name": "Zebra", "kind": "zpl"}).json()
+    assert (office["kind"], label["kind"]) == ("office", "zpl")
+    paired = client.post("/api/pair", json={"code": label["quick_code"], "device_name": "PC"}).json()
+    assert paired["printers"][0]["kind"] == "zpl"
+
+    changed = client.patch(f"/api/printers/{label['id']}", json={"kind": "label"}).json()
+    assert changed["kind"] == "label"
+    # Leaving the type out keeps it.
+    assert client.patch(f"/api/printers/{label['id']}", json={"location": "Dock"}).json()["kind"] == "label"
+    for wrong in ("laser", None):
+        assert client.patch(f"/api/printers/{label['id']}", json={"kind": wrong}).status_code == 422
+    assert client.post("/api/printers", json={"name": "X", "kind": "laser"}).status_code == 422
+
+
+def test_usb_port_is_refused_as_an_address(client):
+    """Regression: USB001 was taken for a host name and the printer never printed."""
+    r = client.post("/api/printers", json={"name": "Zebra", "printer_uri": " USB001 "})
+    assert r.status_code == 422 and "USB001 is a port" in r.json()["detail"]
+    pid = client.post("/api/printers", json={"name": "Zebra", "printer_uri": "usb-dock.lan"}).json()["id"]
+    assert client.patch(f"/api/printers/{pid}", json={"printer_uri": "LPT1:"}).status_code == 422

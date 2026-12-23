@@ -302,8 +302,9 @@ def check_code(code: str, known: list[dict]) -> dict:
     printer = next((p for p in known if p.get("quick_code") == code), None)
     if not printer:
         raise ClientError("No printer has this code. Check it with whoever gave it to you.")
-    # With a vendor driver assigned, adding it again switches it to that driver.
-    if not printer.get("driver_id"):
+    # With a vendor driver assigned, or for a label printer, adding it again can
+    # switch it to another driver.
+    if not printer.get("driver_id") and printer.get("kind") not in agent.LABEL_KINDS:
         queue_name = agent.sanitize_queue_name(printer["name"])
         if any(p["queue"] == queue_name for p in added_printers(known)):
             raise ClientError(f"{printer['name']} is already on this computer.")

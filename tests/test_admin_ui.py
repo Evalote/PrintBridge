@@ -212,6 +212,23 @@ def test_export_does_not_let_names_run_as_formulas(client, live_url, browser_pag
     assert '"\'=HYPERLINK(""http://x"")"' in text
 
 
+def test_label_printer_type_in_the_console(client, live_url, browser_page):
+    page = browser_page
+    page.goto(f"{live_url}/#printers")
+    page.fill("#p-name", "Zebra")
+    page.fill("#p-uri", "192.168.1.50")
+    page.select_option("#p-kind", "zpl")
+    page.click("text=Add printer >> nth=-1")
+    row = page.locator("#printers-table tbody tr", has_text="Zebra")
+    row.wait_for()
+    assert "Label printer: ZPL" in row.inner_text() and "until its maker's driver is assigned" in row.inner_text()
+    row.locator("[title=Edit]").click()
+    page.select_option("[id^=edit-kind-]", "office")
+    page.click("text=Save >> visible=true")
+    page.wait_for_function("printersCache[0].kind === 'office' && editingPrinterId === null")
+    page.wait_for_selector("#printers-table .note.warn", state="detached")
+
+
 def test_dashboard_chart_and_lost_connection(client, live_url, browser_page):
     printer = client.post("/api/printers", json={"name": "P"}).json()
     key = client.post("/api/pair", json={"code": printer["quick_code"], "device_name": "PC"}).json()["device_key"]

@@ -341,7 +341,37 @@ def run_lpadmin(queue: str, uri: str, model: str) -> subprocess.CompletedProcess
         return subprocess.CompletedProcess(command, 1, "", "no answer within 15 seconds")
 
 
-def install_linux_or_mac(name: str, uri: str) -> str | None:
+# Label and receipt printers speak their own language and can't print what the
+# standard drivers send. For some languages CUPS, the print system on Linux and
+# Mac, brings a driver of its own. Must match PrinterKind in app/main.py.
+LABEL_KINDS = {
+    "zpl": ("ZPL", "drv:///sample.drv/zebra.ppd"),
+    "epl": ("EPL2", "drv:///sample.drv/zebraep2.ppd"),
+    "cpcl": ("CPCL", "drv:///sample.drv/zebracpl.ppd"),
+    "label": (None, None),
+}
+
+
+def install_label_linux_or_mac(queue: str, uri: str, kind: str) -> str | None:
+    language, model = LABEL_KINDS[kind]
+    if model:
+        result = run_lpadmin(queue, uri, model)
+        if result.returncode == 0:
+            print(f"  Installed '{queue}' using the {language} label driver that comes with CUPS.")
+            print("  Set the label size and the printer's resolution (203 dpi unless changed) in its settings.")
+            return queue
+        print(f"  The {language} label driver couldn't be used ({result.stderr.strip()}).")
+    result = run_lpadmin(queue, uri, "raw")
+    if result.returncode != 0:
+        print(f"  Failed: {result.stderr.strip()}")
+        print("  (On Linux, adding printers usually needs your user in the 'lpadmin' group, or sudo.)")
+        return None
+    print(f"  Installed '{queue}' without a driver. Only programs that send the printer's own")
+    print("  language can print on it. Ordinary documents won't come out right.")
+    return queue
+
+
+def install_linux_or_mac(name: str, uri: str, kind: str = "office") -> str | None:
     if not shutil.which("lpadmin"):
         print("  lpadmin not found. Install CUPS first:")
         print("    Linux (Debian/Ubuntu): sudo apt install cups cups-client")
@@ -349,6 +379,8 @@ def install_linux_or_mac(name: str, uri: str) -> str | None:
         return None
 
     queue = sanitize_queue_name(name)
+    if kind in LABEL_KINDS:
+        return install_label_linux_or_mac(queue, uri, kind)
 
     # Try driverless IPP Everywhere first — works for most printers made since
     # ~2015 and needs no vendor driver at all. It has to contact the printer
@@ -676,26 +708,39 @@ def install_windows_vendor(name: str, uri: str, package: dict, server: str, key:
     return queue
 
 
-def full_address(address: str) -> str:
+# Ports that Windows gives to printers plugged into the computer itself. They
+# look like host names, so without this check they'd be taken for one.
+LOCAL_PORT_RE = re.compile(r"(usb|lpt|com|dot4_)\d+:?", re.IGNORECASE)
+
+
+def full_address(address: str, kind: str = "office") -> str:
     """Turns a plain "192.168.1.50" or "printer.lan:9100" into a full address.
-    Without a port it becomes IPP, which most network printers understand."""
+    Without a port it becomes IPP, which most network printers understand. Many
+    label and receipt printers don't, so for those it becomes port 9100."""
     address = address.strip()
     match = re.fullmatch(r"([A-Za-z0-9._-]+)(?::(\d{1,5}))?", address)
     if not match:
         return address
     host, port = match.groups()
+    if kind in LABEL_KINDS and port is None:
+        port = "9100"
     return f"ipp://{host}/ipp/print" if port in (None, "631") else f"socket://{host}:{port}"
 
 
 def install_printer(printer: dict, server: str = "", key: str | None = None,
                     approved: str | None = None) -> str | None:
     name = printer["name"]
-    uri = full_address(printer.get("printer_uri") or "")
+    kind = printer.get("kind") or "office"  # older servers don't send it
+    uri = full_address(printer.get("printer_uri") or "", kind)
     print(f"\nInstalling: {name}")
 
     if not uri:
         print("  No address on file for this printer — ask your admin to add one in the")
         print("  PrintBridge console (Printers > Address).")
+        return None
+    if LOCAL_PORT_RE.fullmatch(printer["printer_uri"].strip()):
+        print(f"  '{printer['printer_uri'].strip()}' is a port on one computer, not a network address.")
+        print("  Printers connected by USB can't be added this way yet.")
         return None
 
     system = platform.system()
@@ -703,12 +748,21 @@ def install_printer(printer: dict, server: str = "", key: str | None = None,
     if system in ("Linux", "Darwin"):
         if package:
             print("  A vendor driver is assigned, but the agent only installs those on Windows so far.")
-        return install_linux_or_mac(name, uri)
+        return install_linux_or_mac(name, uri, kind)
     elif system == "Windows":
+        if kind in LABEL_KINDS and not package:
+            print("  Not installed: a label or receipt printer needs its maker's driver. Ask your admin to")
+            print("  upload it and assign it to this printer in the PrintBridge console.")
+            return None
         if package:
             try:
                 return install_windows_vendor(name, uri, package, server, key, approved)
             except DriverError as e:
+                if kind in LABEL_KINDS:
+                    print(f"  Not installed: {e}.")
+                    print("  The standard Windows driver isn't tried, because label and receipt printers")
+                    print("  can't print what it sends.")
+                    return None
                 print(f"  Vendor driver not used: {e}.")
                 print("  Trying the standard Windows driver instead. Features such as stapling or tray")
                 print("  selection may be missing.")

@@ -70,7 +70,26 @@ fetches a fixed version and checks it. Without 7-Zip, `.zip` files and folders s
 6. It creates the printer, or updates it if it exists. Driver names are passed to PowerShell
    as data, never as script.
 
-Any failure prints the reason and moves on to the standard Windows driver.
+Any failure prints the reason and moves on to the standard Windows driver, except for label and receipt printers.
+
+## Label and receipt printers
+Zebra and other label printers, and receipt printers, have a language of their own (ZPL, EPL, ESC/POS…). They can't
+print the PDF that the standard Windows driver sends. So choose their type on **Printers**. That changes three things:
+
+- **Windows:** only the assigned driver is used. If it can't be, the client says why and adds nothing.
+- **Linux and Mac:** for ZPL, EPL2 and CPCL the client uses the label driver that comes with CUPS. Other types get a
+  queue without a driver, which only suits programs that send the printer's own language.
+- **Address:** a plain IP address means port 9100 instead of IPP. For another port, add it: `192.168.1.50:6101`.
+
+On Linux, set the label size in the printer's settings, and the resolution if it isn't 203 dpi. A program that sends
+ZPL itself has to print "raw" (`lp -o raw`), or the commands are printed as text.
+
+Clients from version 0.1.0 don't know these types and still use the standard driver. USB printers don't work on Windows.
+
+**Tested** by hand in December 2026, with a stand-in for the printer: 13 driver packages from the
+[Microsoft Update Catalog](https://catalog.update.microsoft.com) were read, and those for Zebra (two), TSC, SATO, Brother TD
+and Star were installed on Windows Server and sent the right language. **Not tested:** a real label printer, Epson
+receipt printers, Zebra's own `.exe` download, and Mac.
 
 ## Limits to know about
 - **Setup programs are never run.** The server only looks for a driver inside a `.exe`. It can open

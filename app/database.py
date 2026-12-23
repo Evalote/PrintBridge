@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS printers (
     status TEXT DEFAULT 'online',
     quick_code TEXT UNIQUE,
     printer_uri TEXT,
+    kind TEXT NOT NULL DEFAULT 'office',
     created_at REAL
 );
 
