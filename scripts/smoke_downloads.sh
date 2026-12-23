@@ -22,7 +22,9 @@ lpstat -r 2>/dev/null | grep -q "is running" || cupsd
 wait_for sh -c 'lpstat -r | grep -q "is running"' || fail "CUPS did not start"
 
 start_server
-curl -fsS "$BASE/" | grep -q "Version " || fail "the console page is broken"
+# Not piped into grep -q: that stops reading early, and then curl reports an error on a long page.
+curl -fsS "$BASE/" -o "$DATA/page.html" && grep -q "Version " "$DATA/page.html" || fail "the console page is broken"
+grep -q "Asia/Tokyo" "$DATA/page.html" || fail "the list of time zones is missing"
 curl -fsS "$BASE/static/style.css" >/dev/null || fail "the console's stylesheet is missing"
 CODE=$(curl -fsS -X POST "$BASE/api/printers" -H 'content-type: application/json' \
   -d '{"name":"PB Smoke","printer_uri":"socket://127.0.0.1:9100"}' | grep -oE '"quick_code": ?"[^"]+"' | cut -d'"' -f4)
