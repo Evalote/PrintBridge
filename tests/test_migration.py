@@ -2,6 +2,8 @@ import importlib
 import sqlite3
 import sys
 
+import pytest
+
 import app  # noqa: F401 - the tests below re-import app.database
 
 
@@ -36,6 +38,41 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
         assert conn.execute("SELECT name FROM printers").fetchone()["name"] == "Legacy"
         assert conn.execute("SELECT kind FROM printers").fetchone()["kind"] == "office"
         assert conn.execute("SELECT role FROM users").fetchone()["role"] == "user"
+
+
+def test_accounts_from_0_1_0_keep_working_after_the_update(tmp_path, make_client):
+    import bcrypt
+    old = sqlite3.connect(tmp_path / "printbridge.db")
+    old.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, name TEXT,
+            picture TEXT, provider TEXT NOT NULL, provider_subject TEXT NOT NULL, password_hash TEXT,
+            role TEXT NOT NULL DEFAULT 'user', org_domain TEXT, created_at REAL, last_login_at REAL,
+            UNIQUE(provider, provider_subject));
+        INSERT INTO users (id, email, name, provider, provider_subject, role)
+            VALUES (9, 'g@example.com', 'G', 'google', 'sub', 'user');
+    """)
+    old.execute("""INSERT INTO users (id, email, name, provider, provider_subject, password_hash, role)
+                   VALUES (4, 'ada@example.com', 'Ada', 'local', 'ada@example.com', ?, 'admin')""",
+                (bcrypt.hashpw(b"password1", bcrypt.gensalt(4)).decode(),))
+    old.commit(); old.close()
+
+    c = make_client()
+    c.main.db.init_db()  # idempotent
+    # A desktop app from 0.1.0 sends "email".
+    assert c.post("/auth/login/local", json={"email": "ada@example.com", "password": "password1"}).status_code == 200
+    users = {u["id"]: u for u in c.get("/api/users").json()}
+    assert users[4]["role"] == "admin" and users[9]["provider"] == "google" and users[4]["username"] is None
+
+    # The admin can pick a username later, and add accounts without an email.
+    assert c.patch("/api/users/4", json={"username": "Ada"}).json()["username"] == "ada"
+    assert c.post("/auth/login/local", json={"username": "ADA", "password": "password1"}).status_code == 200
+    for name in ("bob", "carol"):
+        r = c.post("/api/users", json={"username": name, "password": "password1"})
+        assert r.status_code == 200 and r.json()["email"] is None
+    assert c.post("/api/users", json={"username": "bob", "password": "password1"}).status_code == 422
+    with c.main.db.get_db() as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE users SET username = 'bob' WHERE username = 'carol'")
 
 
 def test_old_job_table_is_rebuilt_to_count_per_computer(tmp_path, monkeypatch):

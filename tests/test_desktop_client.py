@@ -73,8 +73,8 @@ def test_nonsense_addresses_are_refused(typed):
 def test_settings_are_remembered_and_survive_a_broken_file():
     assert desktop.load_settings() == {}
     desktop.save_settings(server="http://a:8000")
-    desktop.save_settings(email="a@b.c")
-    assert desktop.load_settings() == {"server": "http://a:8000", "email": "a@b.c"}
+    desktop.save_settings(username="ada")
+    assert desktop.load_settings() == {"server": "http://a:8000", "username": "ada"}
     desktop.settings_file().write_text("[oops")
     assert desktop.load_settings() == {}
 
@@ -99,7 +99,7 @@ def test_client_info_is_public_and_says_little(secured):
     from fastapi.testclient import TestClient
     admin, _ = secured
     anyone = TestClient(admin.main.app)
-    assert set(anyone.get("/api/client/info").json()) == {"app", "version", "login_required", "providers"}
+    assert set(anyone.get("/api/client/info").json()) == {"app", "version", "login_required", "providers", "password_reset"}
     assert anyone.get("/api/client/me").status_code == 401
 
 
@@ -279,8 +279,8 @@ def _view(app, name):
 
 def _sign_in(app, password=PASSWORD):
     view = _view(app, "SignIn")
-    view.email.delete(0, "end")
-    view.email.insert(0, EMAIL)
+    view.username.delete(0, "end")
+    view.username.insert(0, EMAIL)
     view.password.insert(0, password)
     view.sign_in()
     return view
@@ -319,7 +319,7 @@ def test_from_first_start_to_an_added_printer(live_url, printer, computer, open_
     # Next time it knows the server, but wants a sign-in again.
     again = open_app()
     view = _view(again, "SignIn")
-    assert view.email.get() == EMAIL and view.password.get() == ""
+    assert view.username.get() == EMAIL and view.password.get() == ""
 
 
 def test_expired_session_returns_to_sign_in(client, live_url, printer, computer, open_app):
@@ -331,6 +331,23 @@ def test_expired_session_returns_to_sign_in(client, live_url, printer, computer,
     app.server.sign_out()
     printers.refresh(now=True)
     assert _view(app, "SignIn").error.cget("text") == "Please sign in again."
+
+
+def test_forgotten_password_opens_the_browser(client, live_url, printer, open_app, monkeypatch):
+    import printbridge_desktop as ui
+    # The address that 0.1.0 remembered is still filled in.
+    desktop.save_settings(server=live_url, email=EMAIL)
+    opened = []
+    monkeypatch.setattr(ui.webbrowser, "open", opened.append)
+    app = open_app()
+    view = _view(app, "SignIn")
+    assert view.username.get() == EMAIL
+    assert "Forgot your password?" not in _texts(view)  # this server can't send email
+    app.server.password_reset = True
+    app.show(ui.SignIn)
+    link = next(w for w in app.view.form.winfo_children() if "Forgot your password?" in _texts(w))
+    link.invoke()
+    assert opened == [f"{live_url}/forgot-password"]
 
 
 def test_unreachable_server_can_be_retried_or_changed(open_app):

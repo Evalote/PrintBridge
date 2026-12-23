@@ -10,11 +10,11 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
+from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
@@ -24,6 +24,7 @@ from . import driver_inspect
 from . import driver_package
 from . import driver_upload
 from . import auth
+from . import mailer
 from . import rate_limit
 
 BASE_DIR = Path(__file__).parent
@@ -57,6 +58,9 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 login_account_limiter = rate_limit.FailureLimiter(limit=10, window=300)
 login_address_limiter = rate_limit.FailureLimiter(limit=50, window=300)
 pair_limiter = rate_limit.FailureLimiter(limit=30, window=300)
+# Every request for a reset email counts, so nobody's mailbox can be flooded.
+reset_address_limiter = rate_limit.FailureLimiter(limit=10, window=900)
+reset_account_limiter = rate_limit.FailureLimiter(limit=3, window=900)
 
 
 def client_address(request: Request) -> str:
@@ -137,7 +141,7 @@ def require_login(request: Request) -> dict:
     NOT a redirect, since a redirect here would hand fetch() calls an HTML
     login page where JSON was expected."""
     if not auth.any_auth_configured():
-        return {"email": None, "name": "Open access (no login configured)", "role": "admin"}
+        return {"username": None, "email": None, "name": "Open access (no login configured)", "role": "admin"}
     user = current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Not logged in")
@@ -235,15 +239,37 @@ class PrintJobReport(BaseModel):
 
 
 class LocalLoginRequest(BaseModel):
-    email: str
+    # A username or an email. Desktop apps up to 0.1.0 call the field "email".
+    username: str = Field(validation_alias=AliasChoices("username", "email"))
     password: str
 
 
 class LocalUserCreate(BaseModel):
-    email: str
+    username: str = ""
+    email: str = ""
     name: str = ""
     password: str
     role: str = "user"
+
+
+class LocalUserUpdate(BaseModel):
+    username: str | None = None
+    email: str | None = None
+    name: str | None = None
+    password: str | None = None
+
+
+class PasswordResetRequest(BaseModel):
+    username: str = Field(max_length=320)
+
+
+class PasswordReset(BaseModel):
+    token: str
+    password: str
+
+
+class EmailTest(BaseModel):
+    to: str
 
 
 class RoleUpdate(BaseModel):
@@ -785,6 +811,7 @@ def admin_page(request: Request):
         "user": user,
         "user_role": effective_role,
         "sign_in_methods": addons.sign_in_methods,
+        "email_status": mailer.status(),
     })
 
 
@@ -800,8 +827,19 @@ def login_page(request: Request, error: str | None = None):
     return templates.TemplateResponse(request, "login.html", {
         "sign_in_methods": addons.sign_in_methods,
         "nobody_can_manage": auth.nobody_can_manage(),
+        "can_reset_password": mailer.can_send_links(),
         "error": error,
     })
+
+
+@app.get("/forgot-password", response_class=HTMLResponse)
+def forgot_password_page(request: Request):
+    return templates.TemplateResponse(request, "forgot_password.html", {"can_reset_password": mailer.can_send_links()})
+
+
+@app.get("/reset-password", response_class=HTMLResponse)
+def reset_password_page(request: Request):
+    return templates.TemplateResponse(request, "reset_password.html")
 
 
 @app.get("/auth/logout")
@@ -815,17 +853,60 @@ def auth_login_local(payload: LocalLoginRequest, request: Request):
     address = client_address(request)
     # Counted per account *and* address, so someone guessing from elsewhere
     # can't lock the real owner out. Real emails fit in 320 characters.
-    account = (address, payload.email.strip().lower()[:320])
+    account = (address, payload.username.strip().lower()[:320])
     refuse_if_limited(login_address_limiter.start(address))
     refuse_if_limited(login_account_limiter.start(account))
 
-    user = auth.verify_local_login(payload.email, payload.password)
+    user = auth.verify_local_login(payload.username, payload.password)
     if not user:
-        raise HTTPException(status_code=401, detail="Incorrect email or password")
+        raise HTTPException(status_code=401, detail="Incorrect username or password")
     login_address_limiter.succeeded(address)
     login_account_limiter.succeeded(account, forget_failures=True)
 
     auth.start_session(request, user)
+    return {"success": True}
+
+
+def send_reset_email(login: str):
+    started = auth.start_password_reset(login)
+    if not started:
+        return
+    user, token = started
+    # After "#", so that the token doesn't end up in the logs of a server or proxy.
+    link = f"{mailer.public_url()}/reset-password#{token}"
+    try:
+        mailer.send([user["email"]], "Reset your PrintBridge password", (
+            f"Someone asked for a new password for your PrintBridge account ({user['username'] or user['email']}).\n\n"
+            f"Choose a new password here:\n{link}\n\n"
+            "The link works once, for one hour. If this wasn't you, ignore this message: your password stays the same.\n"))
+    except mailer.MailError as e:
+        logger.warning("Couldn't send a password reset email: %s", e)
+
+
+@app.post("/auth/password-reset/request")
+def request_password_reset(payload: PasswordResetRequest, request: Request, tasks: BackgroundTasks):
+    """Always gives the same answer, and does the work after answering, so it
+    doesn't show which accounts exist."""
+    if not mailer.can_send_links():
+        raise HTTPException(status_code=409, detail="This server can't send email. Ask an admin for a new password.")
+    refuse_if_limited(reset_address_limiter.start(client_address(request)))
+    refuse_if_limited(reset_account_limiter.start(payload.username.strip().lower()))
+    tasks.add_task(send_reset_email, payload.username)
+    return {"success": True}
+
+
+@app.post("/auth/password-reset")
+def reset_password(payload: PasswordReset, request: Request):
+    address = client_address(request)
+    refuse_if_limited(login_address_limiter.start(address))
+    try:
+        done = auth.finish_password_reset(payload.token, payload.password)
+    except ValueError as e:
+        login_address_limiter.succeeded(address)  # the link was good, the password wasn't
+        raise HTTPException(status_code=422, detail=str(e))
+    if not done:
+        raise HTTPException(status_code=400, detail="This link has expired or was already used. Ask for a new one.")
+    login_address_limiter.succeeded(address)
     return {"success": True}
 
 
@@ -840,12 +921,13 @@ def client_info():
         "version": __version__,
         "login_required": auth.any_auth_configured(),
         "providers": auth.configured_providers(),
+        "password_reset": mailer.can_send_links(),
     }
 
 
 @app.get("/api/client/me")
 def client_me(user: dict = Depends(require_login)):
-    return {"name": user["name"], "email": user["email"]}
+    return {"name": user["name"], "username": user["username"], "email": user["email"]}
 
 
 # ---------- API: users ----------
@@ -854,12 +936,7 @@ def client_me(user: dict = Depends(require_login)):
 def list_users(_user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         rows = conn.execute("SELECT * FROM users ORDER BY last_login_at DESC").fetchall()
-        users = []
-        for r in rows:
-            user = dict(r)
-            user.pop("password_hash", None)
-            users.append(user)
-        return users
+        return [auth.public_user(row) for row in rows]
 
 
 @app.post("/api/users")
@@ -870,11 +947,23 @@ def create_user(payload: LocalUserCreate, _user: dict = Depends(require_admin)):
     # was requested); afterward, only an existing admin can create more
     # accounts, and can choose their role.
     try:
-        user = auth.create_local_user(payload.email, payload.name, payload.password, payload.role)
+        user = auth.create_local_user(payload.email, payload.name, payload.password, payload.role, payload.username)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    user.pop("password_hash", None)
-    return user
+    return auth.public_user(user)
+
+
+@app.patch("/api/users/{user_id}")
+def update_user(user_id: int, payload: LocalUserUpdate, request: Request, admin: dict = Depends(require_admin)):
+    try:
+        user = auth.update_local_user(user_id, payload.model_dump(exclude_unset=True))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if payload.password and admin.get("id") == user_id:
+        auth.start_session(request, user)  # a new password signs out the others, not this browser
+    return auth.public_user(user)
 
 
 @app.delete("/api/users/{user_id}")
@@ -899,8 +988,19 @@ def update_user_role(user_id: int, payload: RoleUpdate, _user: dict = Depends(re
         user = auth.set_user_role(user_id, payload.role)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    user.pop("password_hash", None)
-    return user
+    return auth.public_user(user)
+
+
+# ---------- API: outgoing email ----------
+
+@app.post("/api/email/test")
+def send_test_email(payload: EmailTest, _user: dict = Depends(require_admin)):
+    try:
+        mailer.send([auth.clean_email(payload.to) or ""], "PrintBridge test message",
+                    "This is a test message. Your PrintBridge server can send email.\n")
+    except (ValueError, mailer.MailError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"success": True}
 
 
 addons.load(app)

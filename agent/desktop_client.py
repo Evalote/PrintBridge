@@ -62,7 +62,7 @@ def load_settings() -> dict:
 
 
 def save_settings(**changes):
-    """Only the server's address and the last email go in here, never a password."""
+    """Only the server's address and the last username go in here, never a password."""
     path = settings_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,6 +103,7 @@ class Server:
         self.address = address
         self.login_required = bool(info.get("login_required"))
         self.providers = [p for p in info.get("providers", []) if p in ("google", "microsoft")]
+        self.password_reset = bool(info.get("password_reset"))
         self.sign_out()
 
     def sign_out(self):
@@ -112,12 +113,13 @@ class Server:
     def request(self, path: str, payload: dict | None = None):
         return _request(self._opener, self.address + path, payload)[0]
 
-    def sign_in(self, email: str, password: str):
-        self.request("/auth/login/local", {"email": email, "password": password})
+    def sign_in(self, username: str, password: str):
+        """`username` can be an email too. Servers up to 0.1.0 only know the field "email"."""
+        self.request("/auth/login/local", {"username": username, "email": username, "password": password})
 
     def person(self) -> str:
         me = self.request("/api/client/me")
-        return me.get("name") or me.get("email") or ""
+        return me.get("name") or me.get("username") or me.get("email") or ""
 
     def printers(self) -> list[dict]:
         return self.request("/api/printers")
