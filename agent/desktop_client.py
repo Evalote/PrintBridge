@@ -31,6 +31,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+import job_reports
 import printbridge_agent as agent
 
 CODE_LENGTH = 6
@@ -456,4 +457,10 @@ def run_as_helper(server: str, code: str, port: str, token: str):
                 connection.sendall(json.dumps(message).encode() + b"\n")
 
         connection.sendall(token.encode() + b"\n")
-        send({"result": install(server, code, lambda line: send({"line": line}))})
+        result = install(server, code, lambda line: send({"line": line}))
+        if result["ok"]:
+            try:
+                job_reports.set_up()
+            except agent.DriverError as e:
+                result["note"] = result["note"] or f"Its print jobs won't show on the dashboard: {e}."
+        send({"result": result})

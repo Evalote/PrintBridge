@@ -724,6 +724,19 @@ def download_driver(driver_id: int, device: dict = Depends(require_device)):
     return FileResponse(path, media_type="application/octet-stream")
 
 
+# The desktop app uses this to match Windows' print log with printers here.
+@app.get("/api/agent/printers")
+def paired_printers(device: dict = Depends(require_device)):
+    with db.get_db() as conn:
+        rows = conn.execute(
+            """SELECT p.id, p.name FROM printers p
+               JOIN device_printers dp ON dp.printer_id = p.id
+               WHERE dp.device_id = ? ORDER BY p.id""",
+            (device["id"],),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 # ---------- API: print jobs ----------
 # The server has no visibility into printing unless something tells it —
 # jobs go straight from a device's OS to the printer once installed. This

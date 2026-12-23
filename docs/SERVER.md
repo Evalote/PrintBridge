@@ -196,8 +196,8 @@ the first one. With any other port, it tries only that one.
 - Quick codes never expire and can be reused. Anyone who has one can pair
   until an admin regenerates it.
 - Pairing (`POST /api/pair`) needs only a quick code. It gives the computer its
-  own key, which job reports (`POST /api/print-jobs`) and driver downloads must
-  carry. An admin can revoke a computer on the Devices page.
+  own key, which job reports (`POST /api/print-jobs`), driver downloads and the list of
+  its own printers need. An admin can revoke a computer on the Devices page.
 - Wrong guesses are limited over any 5 minutes: 10 passwords per account from
   one address, 50 sign-ins per address, and 30 quick codes per address. Reset emails are limited to 3 per account and
   10 per address in 15 minutes. Good

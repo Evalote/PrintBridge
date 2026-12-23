@@ -95,7 +95,8 @@ def key_file() -> Path:
     return Path(config) / "printbridge" / "agent.json"
 
 
-def _read_keys() -> dict:
+def read_keys() -> dict:
+    """{server address: key}"""
     try:
         keys = json.loads(key_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -104,7 +105,7 @@ def _read_keys() -> dict:
 
 
 def load_key(server: str) -> str | None:
-    return _read_keys().get(server.rstrip("/"))
+    return read_keys().get(server.rstrip("/"))
 
 
 def _restrict_windows_folder(folder: Path):
@@ -116,22 +117,26 @@ def _restrict_windows_folder(folder: Path):
                        creationflags=HIDDEN)
 
 
+def write_private_json(path: Path, content: dict):
+    """Replaces the file in one step, readable by this user only."""
+    temp = path.with_suffix(".tmp")
+    temp.unlink(missing_ok=True)
+    # 0o600 from the moment it exists: only this user can read it.
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(content, f)
+    os.replace(temp, path)
+
+
 def save_key(server: str, key: str):
     """Remember the key for this server. Keys are stored per server address,
     so one server is never sent another server's key."""
     path = key_file()
-    temp = path.with_suffix(".tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if platform.system() == "Windows":
             _restrict_windows_folder(path.parent)
-        keys = {**_read_keys(), server.rstrip("/"): key}
-        temp.unlink(missing_ok=True)
-        # 0o600 from the moment it exists: only this user can read it.
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(keys, f)
-        os.replace(temp, path)
+        write_private_json(path, {**read_keys(), server.rstrip("/"): key})
     except (OSError, subprocess.SubprocessError) as e:
         print(f"  Couldn't save this computer's key to {path}: {e}")
         print("  Pairing still works, but this computer will be listed as new next time.")
@@ -228,14 +233,16 @@ def get_completed_jobs_linux_mac(queue: str) -> list[dict]:
 
 # The event's own fields are used, not its message: the message is in the
 # computer's language and can mention another printer. Param5 is the printer.
+# Without PB_QUEUE, the jobs of every printer are listed.
 WINDOWS_JOBS_PS = """
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $since = (Get-Date).AddSeconds(-[int]$env:PB_SECONDS)
 $events = Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintService/Operational'; Id=307; StartTime=$since}
-@($events | Where-Object { $_.Properties[4].Value -eq $env:PB_QUEUE } | ForEach-Object {
+@($events | Where-Object { -not $env:PB_QUEUE -or $_.Properties[4].Value -eq $env:PB_QUEUE } | ForEach-Object {
     [PSCustomObject]@{
         RecordId = $_.RecordId
+        Queue = [string]$_.Properties[4].Value
         TimeCreated = ([DateTimeOffset]$_.TimeCreated).ToUnixTimeMilliseconds()
         Document = [string]$_.Properties[1].Value
         Pages = [int]$_.Properties[7].Value
@@ -244,7 +251,7 @@ $events = Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintServic
 """
 
 
-def get_completed_jobs_windows(queue: str, since_seconds: int = 3600) -> list[dict]:
+def windows_print_events(since_seconds: int, queue: str = "") -> list[dict]:
     """Completed-job history on Windows, via the Print Service event log
     (event ID 307 = a document finished printing). That log is OFF by default;
     enable it first with (as Administrator):
@@ -252,19 +259,27 @@ def get_completed_jobs_windows(queue: str, since_seconds: int = 3600) -> list[di
     """
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", WINDOWS_JOBS_PS],
+            [windows_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-Command", WINDOWS_JOBS_PS],
             capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=HIDDEN,
             env={**os.environ, "PB_QUEUE": queue, "PB_SECONDS": str(int(since_seconds))},
         )
         events = json.loads(result.stdout.strip() or "[]")
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []
-    return [{
+    return events if isinstance(events, list) else [events]
+
+
+def windows_job(event: dict, queue: str) -> dict:
+    return {
         "external_job_id": f"{queue}-evt{event['RecordId']}",
         "job_name": event["Document"] or "Print job",
         "pages": event["Pages"] or None,
         "completed_at": event["TimeCreated"] / 1000,
-    } for event in (events if isinstance(events, list) else [events])]
+    }
+
+
+def get_completed_jobs_windows(queue: str, since_seconds: int = 3600) -> list[dict]:
+    return [windows_job(event, queue) for event in windows_print_events(since_seconds, queue)]
 
 
 def get_completed_jobs(queue: str) -> list[dict]:

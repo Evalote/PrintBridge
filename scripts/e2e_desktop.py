@@ -1,6 +1,7 @@
 """
-Installs the Windows desktop app for real, adds a printer with it, opens its
-window and removes it again. Run as Administrator on a disposable machine:
+Installs the Windows desktop app for real, adds a printer with it, prints a
+page and waits for the job on the server, opens the app's window and removes it
+again. The printer is a stand-in: a socket on this computer. Run as Administrator on a disposable machine:
 
     python scripts/e2e_desktop.py <setup.exe> <server.exe> <folder for a screenshot>
 
@@ -10,9 +11,11 @@ prompt itself isn't tested.
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -20,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 import desktop_client as desktop  # noqa: E402
+import job_reports  # noqa: E402
 
 BASE = "http://127.0.0.1:8896"
 APP = Path(os.environ["ProgramFiles"]) / "PrintBridge" / "PrintBridge.exe"
@@ -44,6 +48,48 @@ def post(path, payload):
     return json.load(urllib.request.urlopen(request))
 
 
+def get(path):
+    return json.load(urllib.request.urlopen(BASE + path))
+
+
+def powershell(script):
+    return subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=120)
+
+
+def start_fake_printer():
+    listener = socket.create_server(("127.0.0.1", 9100))
+
+    def serve():
+        while True:
+            connection, _ = listener.accept()
+            with connection:
+                while connection.recv(65536):
+                    pass
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def has_task():
+    return subprocess.run(["schtasks", "/query", "/tn", job_reports.TASK], capture_output=True).returncode == 0
+
+
+def print_and_wait_for_the_job(count):
+    """Waits for the scheduled task itself, which first runs after a minute."""
+    printed = powershell("'Hello from PrintBridge' | Out-Printer -Name PB_Desktop")
+    print(printed.stdout, printed.stderr)
+    try:
+        wait_for("the print job wasn't reported", lambda: get("/api/print-jobs/summary")["total"] >= count, 180)
+    except SystemExit:
+        print(powershell(
+            f"Get-ScheduledTask '{job_reports.TASK}' | Get-ScheduledTaskInfo | Format-List; "
+            "Get-PrintJob -PrinterName PB_Desktop | Format-List; "
+            "Get-WinEvent -LogName Microsoft-Windows-PrintService/Operational -MaxEvents 15 | Format-List Id, Message; "
+            "Get-Content $env:ProgramData\\PrintBridge\\jobs.json").stdout)
+        raise
+    jobs = get("/api/print-jobs")
+    print("Reported:", jobs)
+    assert len(jobs) == count and all(j["printer_name"] == "PB Desktop" for j in jobs), jobs
+
+
 def main(setup, server_program, pictures):
     subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)
     assert APP.is_file(), "the app isn't in Program Files"
@@ -63,6 +109,18 @@ def main(setup, server_program, pictures):
         added = desktop.added_printers(connected.printers())
         assert {"queue": "PB_Desktop", "name": "PB Desktop", "location": "Lab"} in added, added
         print("OK: the installed app added a printer, and Windows lists it")
+
+        assert has_task(), "the task that reports print jobs is missing"
+        start_fake_printer()
+        print_and_wait_for_the_job(1)
+        print("OK: the scheduled task reported the print job, with the app closed")
+
+        # A computer where the version without job reports added the printer.
+        subprocess.run(["schtasks", "/delete", "/tn", job_reports.TASK, "/f"], check=True)
+        subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)
+        assert has_task(), "updating didn't set up job reports"
+        print_and_wait_for_the_job(2)
+        print("OK: after an update, jobs of printers added earlier are reported, each once")
 
         refused = desktop.add_printer(BASE, "ZZZZZZ", program=[str(APP)])
         assert (refused["ok"], refused["message"]) == (False, "Invalid code"), refused
@@ -87,6 +145,7 @@ def main(setup, server_program, pictures):
 
     subprocess.run([str(APP.parent / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True, timeout=120)
     wait_for("the app wasn't removed", lambda: not APP.exists() and not any(s.exists() for s in SHORTCUTS))
+    assert not has_task(), "the task that reports print jobs was left behind"
     print("PASSED")
 
 

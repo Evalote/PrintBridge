@@ -54,8 +54,8 @@ The workflow uses a portable Python to avoid that.
 - **Windows Server (x64):** the server starts, the agent adds a printer, installs
   a signed vendor driver and refuses unsigned ones, and a page is printed.
 - **Windows 11 (ARM):** the server starts and the agent adds a printer.
-- **Desktop app, both Windows versions:** it installs, adds a printer, opens and
-  uninstalls. Each run also has pictures of every screen, under **Artifacts**.
+- **Desktop app, both Windows versions:** it installs, adds a printer, reports a
+  printed page, updates, opens and uninstalls. Each run also has pictures of every screen, under **Artifacts**.
 - **Linux, x64 and ARM:** the same on Ubuntu 22.04 and 24.04, Debian 12 and 13,
   Rocky Linux 8 and 9, Fedora and openSUSE Leap 15.6, in containers.
 
