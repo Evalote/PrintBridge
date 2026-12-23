@@ -12,13 +12,8 @@ Explain commands for newcomers, prefer one-word entry points
 - Tests must stay green before any commit. Add a regression test with every bug fix.
 
 ## Layout
-<<<<<<< HEAD
-- `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
-- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/driver_upload.py` turns .7z/.rar/.cab/.exe uploads and folders into a .zip · `app/rate_limit.py` failed-attempt limits · `app/printer_status.py` checks in a background thread whether printers are online (tests turn it off with `PRINTBRIDGE_CHECK_SECONDS=0`) · `app/printer_alerts.py` emails admins about printers that went offline
-=======
 - `app/main.py` FastAPI routes + auth dependencies · `app/auth.py` accounts + roles · `app/mailer.py` outgoing email (password resets, notifications) · `app/addons.py` loads optional add-ons (`PRINTBRIDGE_ADDONS`)
-- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/driver_upload.py` turns .7z/.rar/.cab/.exe uploads and folders into a .zip · `app/rate_limit.py` failed-attempt limits
->>>>>>> 5fc46aed4e916fb6571ddc9c2c14afbb395236a9
+- `app/database.py` SQLite schema, `init_db()` (+ forward-only column migration) · `app/driver_inspect.py` zip/driver/version detection · `app/driver_package.py` reads Windows `.inf` files · `app/driver_upload.py` turns .7z/.rar/.cab/.exe uploads and folders into a .zip · `app/rate_limit.py` failed-attempt limits · `app/printer_status.py` checks in a background thread whether printers are online (tests turn it off with `PRINTBRIDGE_CHECK_SECONDS=0`) · `app/printer_alerts.py` emails admins about printers that went offline
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
