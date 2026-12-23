@@ -7,6 +7,8 @@ A release puts ready-to-run programs for Windows and Linux on the
 [Releases page](https://github.com/Evalote/PrintBridge/releases). GitHub builds
 and tests them; you decide when they become public.
 
+1. Look for a [newer 7-Zip](https://github.com/ip7z/7zip/releases). If there is one, put its version and
+   checksums in `scripts/get_7zip.py`. The server uses it to open driver packages.
 1. Set the new number in `app/__init__.py` and in `agent/printbridge_agent.py`
    (`__version__`, the same in both), and merge that to `main`.
 2. On GitHub, open **Actions**, then

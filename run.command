@@ -19,6 +19,7 @@ fi
 
 source venv/bin/activate
 pip install -q -r requirements.txt
+python scripts/get_7zip.py || echo "7-Zip could not be downloaded; only .zip driver packages will work."
 
 echo ""
 echo "Starting PrintBridge..."

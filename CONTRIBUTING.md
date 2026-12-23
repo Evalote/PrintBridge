@@ -43,6 +43,7 @@ On Windows, without `make`:
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python scripts\get_7zip.py
 .venv\Scripts\python -m pytest -q
 $env:PRINTBRIDGE_DATA_DIR = ".devdata"
 .venv\Scripts\python -m uvicorn app.main:app --reload

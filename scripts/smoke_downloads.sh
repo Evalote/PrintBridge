@@ -27,6 +27,9 @@ curl -fsS "$BASE/static/style.css" >/dev/null || fail "the console's stylesheet 
 CODE=$(curl -fsS -X POST "$BASE/api/printers" -H 'content-type: application/json' \
   -d '{"name":"PB Smoke","printer_uri":"socket://127.0.0.1:9100"}' | grep -oE '"quick_code": ?"[^"]+"' | cut -d'"' -f4)
 echo "OK: the server runs"
+curl -fsS -F "file=@$(dirname "$0")/../tests/packages/driver.7z" "$BASE/api/drivers" | grep -q "PrintBridge Test Driver" \
+  || fail "the server can't open a .7z driver package"
+echo "OK: the server opens a .7z driver package"
 
 "$AGENT" --server "$BASE" --code "$CODE" --device-name smoke-box 2>&1 | tee "$DATA/agent.log" || fail "the agent failed"
 lpstat -p PB_Smoke || fail "the printer is not in CUPS"

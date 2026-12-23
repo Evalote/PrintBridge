@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS drivers (
     vendor TEXT,
     version TEXT,
     filename TEXT,
+    original_name TEXT,
     detection_method TEXT,
     extracted_filename TEXT,
     size INTEGER,
@@ -155,6 +156,9 @@ def init_db():
         conn.executescript(SCHEMA)
         _add_missing_columns(conn)
         _count_jobs_per_device(conn)
+    if os.name == "posix":
+        # It holds password hashes, so other users on this computer can't read it.
+        DB_PATH.chmod(0o600)
 
 
 def generate_code(length: int = 6) -> str:

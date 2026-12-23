@@ -8,6 +8,7 @@ help:        ## list targets
 
 setup:       ## create venv + install runtime and dev deps
 	$(PY) -m venv $(VENV) && $(BIN)/pip install -q -r requirements.txt -r requirements-dev.txt
+	$(PY) scripts/get_7zip.py
 
 test:        ## run the automated suite (~10s, no network needed)
 	$(BIN)/python -m pytest -q

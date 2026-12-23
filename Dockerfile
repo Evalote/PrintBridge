@@ -5,6 +5,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# 7-Zip opens .7z, .rar, .cab and .exe driver packages.
+COPY scripts/get_7zip.py ./scripts/
+RUN python scripts/get_7zip.py
+
 COPY app ./app
 
 # Data (database + uploaded driver files) lives here — mount a volume at
