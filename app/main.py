@@ -75,7 +75,7 @@ def on_startup():
     describe_older_uploads()
     if auth.nobody_can_manage():
         logger.warning("No admin can sign in. Run 'python -m app.serve --set-admin <email>' to fix that; "
-                       "see 'If no admin can sign in' in README.md.")
+                       "see 'If no admin can sign in' in docs/SERVER.md.")
 
 
 def describe_older_uploads():
