@@ -3,6 +3,7 @@ venv_test/
 __pycache__/
 *.pyc
 app/printbridge.db
+app/mail_password*
 app/uploads/*
 !app/uploads/.gitkeep
 data/

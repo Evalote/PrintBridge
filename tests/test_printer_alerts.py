@@ -78,6 +78,22 @@ def test_no_email_without_settings_or_addresses(office, monkeypatch):
     assert office.emails == []
 
 
+def test_chosen_people_and_waiting_time(office):
+    office.patch("/api/settings", json={"alerts_to": "addresses", "alerts_addresses": "it@example.com; desk@example.com",
+                                        "alerts_minutes": 15})
+    office.alerts.send_due()
+    assert office.emails == []  # silent for ten minutes
+    went_offline(office, minutes=16)
+    office.alerts.send_due()
+    assert [to for to, _, _ in office.emails] == [["it@example.com"], ["desk@example.com"]]
+
+
+def test_alerts_can_be_turned_off(office):
+    office.patch("/api/settings", json={"alerts_enabled": False})
+    office.alerts.send_due()
+    assert office.emails == []
+
+
 def test_failed_email_is_sent_later(office, monkeypatch):
     attempts = []
 

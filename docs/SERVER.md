@@ -71,37 +71,64 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ## Outgoing email
 
-With this set up, people who forget their password can get a link by email that
-lets them choose a new one. The link works once, for one hour. Without it, an
-admin sets a new password for them on the Users page.
+Set this up in the console, under **System settings**. People who forget their
+password can then get a link by email that lets them choose a new one. The link
+works once, for one hour. Without it, an admin sets a new password for them on
+the Users page.
 
-Every admin who has an email address on the Users page also gets an email when a
-printer goes offline: one that used to answer and has now been silent for three
-minutes. Printers that drop out together share one email, and there is no second
-email until the printer has been back online. This needs the
+The same page decides about emails when a printer goes offline: whether to send
+them, to whom, and how long the printer must be silent first. Without changes,
+every admin with an email address gets one after three minutes. Only a printer
+that used to answer counts. Printers that drop out together share one email, and
+there is no second email until the printer has been back online. This needs the
 [automatic check](#is-a-printer-online), so not `PRINTBRIDGE_CHECK_SECONDS=0`.
 
-You need an email account or mail server that may send messages. Your provider's
-help pages list its "SMTP" settings; many want an "app password" instead of
-your normal one. Then start the server with these settings:
+1. Create an account first, if there is none. Until then the settings are locked.
+2. Find the "SMTP" settings on your email provider's help pages. Many want an
+   "app password" instead of your normal one.
+3. Fill them in under **Outgoing email** and press **Save**, then **Send test**.
+   If it fails, the reason appears there.
+4. Under **Organization**, fill in this server's address, as other computers
+   open it. Reset links start with it, and are off without it.
+
+The mail password is kept in the file `mail_password` in the data folder, which
+only the server's own user can read (on Windows, the folder's permissions decide). It isn't encrypted, because the server has
+to be able to use it, so keep copies of the data folder private. The console
+never shows it. If you change the mail server, port, encryption or username, you
+have to enter the password again.
+
+### Setting it up with variables instead
+
+For servers that are set up by a script. If `PRINTBRIDGE_SMTP_HOST` is set, the
+mail server can't be changed in the console and what was saved there isn't used.
 
 | Variable | Example | Purpose |
 |---|---|---|
 | `PRINTBRIDGE_SMTP_HOST` | `smtp.example.com` | The mail server |
 | `PRINTBRIDGE_SMTP_USERNAME` | `printers@example.com` | Leave out if it needs no sign-in |
-| `PRINTBRIDGE_SMTP_PASSWORD` | | Its password. Only read from here: never stored or shown |
+| `PRINTBRIDGE_SMTP_PASSWORD` | | Its password. Never stored or shown |
 | `PRINTBRIDGE_SMTP_FROM` | `printers@example.com` | The sender. Default: the username, if that is an email address |
-| `PRINTBRIDGE_PUBLIC_URL` | `http://192.168.1.10:8000` | This server's address, as other computers open it. Reset links start with it, and are off without it |
 | `PRINTBRIDGE_SMTP_SECURITY` | `starttls` | `starttls` (default), `ssl`, or `none` for a mail server on your own network |
 | `PRINTBRIDGE_SMTP_PORT` | `587` | Default: 587 for `starttls`, 465 for `ssl`, 25 for `none` |
+| `PRINTBRIDGE_PUBLIC_URL` | `http://192.168.1.10:8000` | This server's address. Works on its own too, and goes before the one in the console |
 
 With Docker, put them in a file such as `printbridge.env`, one `NAME=value` per
 line without quotes, and add `--env-file printbridge.env` to the `docker run`
 command. Keep that file private. On TrueNAS, add them as environment variables
-of the app.
+of the app. Then restart the server.
 
-Restart the server, then press **Send test** under Outgoing email on the Users
-page. If it fails, the reason appears there.
+## Other system settings
+
+- **Organization:** a name and logo for the sign-in page and emails. Anyone who
+  can open the sign-in page can see them.
+- **Sign-in rules:** the shortest password allowed (8 to 64 characters, for new
+  passwords only) and when people have to sign in again.
+- **Dates and times:** one time zone and date format for everyone. Without a
+  choice, the console follows each person's browser.
+- **New versions:** once a day, when an admin has the console open, the server
+  asks GitHub for the number of the newest release. It sends nothing about your
+  server, and never downloads or installs anything. Without internet access
+  nothing happens. You can turn it off.
 
 ## If no admin can sign in
 
@@ -127,7 +154,8 @@ Printers, quick codes and connected computers aren't affected.
 
 ## Configuration
 
-All settings are environment variables, and all are optional.
+These are environment variables, and all are optional. Everything else is in the
+console, under [System settings](#other-system-settings).
 
 | Variable | Purpose |
 |---|---|

@@ -11,6 +11,18 @@
 
 {% macro brand() %}<div class="brand"><img src="/static/logo.svg?v={{ static_version }}" alt=""><span>Print<span>Bridge</span></span></div>{% endmacro %}
 
+{# On the pages for signing in. People should recognize their own organization there. #}
+{% macro organization() %}
+{% set name, logo = settings.get("organization_name"), settings.get("logo_version") %}
+{% if name or logo %}
+<div class="organization">
+  {% if logo %}<img class="org-logo" src="/branding/logo.png?v={{ logo }}" alt="{{ '' if name else 'Logo' }}">{% endif %}
+  {% if name %}<strong>{{ name }}</strong>{% endif %}
+</div>
+{% endif %}
+{{ brand() }}
+{% endmacro %}
+
 {% macro connect_steps() %}
 <ol class="steps">
   <li><strong>Download PrintBridge</strong>

@@ -152,6 +152,7 @@ def main():
     launcher.write_text("from app.serve import main\n\nmain()\n")
     build("printbridge-server", "PrintBridge server", launcher,
           "--paths", str(ROOT),
+          "--hidden-import", "tzdata",  # time zones, for computers that have no list of their own
           "--add-data", f"{ROOT / 'app' / 'templates'}{os.pathsep}app/templates",
           "--add-data", f"{ROOT / 'app' / 'static'}{os.pathsep}app/static", *seven_zip)
     if SYSTEM == "windows":

@@ -13,6 +13,7 @@
         {% if user_role == 'admin' %}
         {% for method in sign_in_methods %}{% set _ = pages.append((method.id, method.icon, method.product)) %}{% endfor %}
         {% set _ = pages.append(("local-users", "users", "Users")) %}
+        {% set _ = pages.append(("settings", "settings", "System settings")) %}
         {% endif %}
         {% for id, icon, label in pages %}
         <button class="nav-item{{ ' active' if loop.first }}" data-page="{{ id }}" onclick="showPage('{{ id }}')">{{ ui.icon(icon) }} {{ label }}</button>
@@ -41,6 +42,7 @@
       <div class="topbar">
         <div class="crumbs">Admin<span>/</span><strong id="crumb">Dashboard</strong></div>
         <div class="row">
+          {% if user_role == 'admin' %}<a class="badge offline" id="update-badge" href="https://github.com/Evalote/PrintBridge/releases/latest" target="_blank" rel="noopener" hidden>{{ ui.icon("download") }}<span id="update-badge-text"></span></a>{% endif %}
           <span class="badge" id="server-status" role="status"><span class="dot"></span><span>Connecting…</span></span>
           <button class="secondary square" id="theme-button" onclick="switchTheme()">{{ ui.icon("moon") }}</button>
         </div>
@@ -295,27 +297,14 @@
             </div>
             {% if not user %}<p class="hint">Creating the first account turns on login for this console, which is open to everyone right now.</p>{% endif %}
           </div>
-          <div class="card">
-            <div class="card-header"><h3>Outgoing email</h3>
-              {% if email_status.state in ("on", "no_links") %}<span class="badge online"><span class="dot"></span>Set up</span>{% else %}<span class="muted">Not set up</span>{% endif %}</div>
-            {% set guide = "https://github.com/Evalote/PrintBridge/blob/main/docs/SERVER.md#outgoing-email" %}
-            {% if email_status.state == "off" %}
-            <p class="hint" style="margin-top:0">Without it, people can't reset their own password: an admin sets a new one with the pencil button. Nobody gets an email when a printer goes offline either. <a href="{{ guide }}" target="_blank" rel="noopener">How to set it up</a></p>
-            {% elif email_status.state == "no_sender" %}
-            <p class="hint" style="margin-top:0">The sender's address is missing: set <code>PRINTBRIDGE_SMTP_FROM</code>. <a href="{{ guide }}" target="_blank" rel="noopener">More about the settings</a></p>
-            {% else %}
-            <p class="hint" style="margin-top:0">Sends as {{ email_status.sender }} through {{ email_status.host }}. Admins with an email address hear when a printer goes offline.</p>
-            {% if email_status.state == "no_links" %}<p class="hint">Password reset links are off until <code>PRINTBRIDGE_PUBLIC_URL</code> is set to this server's address. <a href="{{ guide }}" target="_blank" rel="noopener">More about the settings</a></p>{% endif %}
-            <form class="form" style="margin-top:12px" onsubmit="sendTestEmail(event)">
-              <label class="field">Send a test message to<input id="email-test-to" type="email" value="{{ (user.email or '') if user else '' }}" required></label>
-              <button type="submit" class="secondary" id="email-test-button">Send test</button>
-              <p id="email-test-result" style="margin:0" role="status" hidden></p>
-            </form>
-            {% endif %}
+          <div class="card tinted" id="users-email-hint" hidden>
+            <p><span id="users-email-hint-text"></span> <a href="#settings">Open System settings</a></p>
           </div>
           </div>
         </div>
       </section>
+
+      {% include "_settings.html" %}
       {% endif %}
 
       </div>
@@ -371,6 +360,9 @@ window.fetch = async function (...args) {
   return response;
 };
 
+const SERVER_VERSION = {{ app_version | tojson }};
+// Everything on the System settings page for admins, only the date settings for others.
+let SETTINGS = {{ (system_settings or {"time_zone": settings.get("time_zone"), "date_format": settings.get("date_format")}) | tojson }};
 const IS_ADMIN = {{ 'true' if user_role == 'admin' else 'false' }};
 
 let driversCache = [];
@@ -509,8 +501,40 @@ function timeAgo(seconds) {
   const text = minutes < 1 ? 'Just now'
     : minutes < 60 ? `${minutes} min ago`
     : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h ago`
-    : new Date(seconds * 1000).toLocaleDateString();
-  return `<span title="${escapeAttr(new Date(seconds * 1000).toLocaleString())}">${text}</span>`;
+    : formatDate(seconds, { time: false });
+  return `<span title="${escapeAttr(formatDate(seconds))}">${text}</span>`;
+}
+
+// The time zone chosen on the System settings page. Undefined is the browser's
+// own, also if this browser doesn't know the chosen one.
+function timeZone() {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: SETTINGS.time_zone || undefined });
+    return SETTINGS.time_zone || undefined;
+  } catch (error) {
+    return undefined;
+  }
+}
+
+// Year, month, day, hour and minute on the clock in that time zone, as text.
+function clockParts(date) {
+  const format = new Intl.DateTimeFormat('en-US', { timeZone: timeZone(), hourCycle: 'h23', year: 'numeric',
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return Object.fromEntries(format.formatToParts(date).map(part => [part.type, part.value]));
+}
+
+// The formats are DATE_FORMATS in app/settings.py.
+function formatDate(seconds, { time = true } = {}) {
+  const date = new Date(seconds * 1000);
+  if (!SETTINGS.date_format) {
+    return time ? date.toLocaleString([], { timeZone: timeZone() }) : date.toLocaleDateString([], { timeZone: timeZone() });
+  }
+  const { year, month, day, hour, minute } = clockParts(date);
+  const text = { dmy: `${day}/${month}/${year}`, mdy: `${month}/${day}/${year}`,
+    ymd: `${year}-${month}-${day}`, dots: `${day}.${month}.${year}` }[SETTINGS.date_format];
+  if (!time) return text;
+  return SETTINGS.date_format === 'mdy'
+    ? `${text} ${String(hour % 12 || 12).padStart(2, '0')}:${minute} ${hour < 12 ? 'AM' : 'PM'}` : `${text} ${hour}:${minute}`;
 }
 
 function render({ auto = false } = {}) {
@@ -570,24 +594,31 @@ function setChartRange(range) {
   renderChart();
 }
 
-// The hours or days in the chosen period, oldest first, in the viewer's time zone.
+// The hours or days in the chosen period, oldest first, in the chosen time zone.
 function chartPeriods() {
   const hourly = chartRange === 'day';
   const count = { day: 24, week: 7, month: 30 }[chartRange];
+  const dayOf = date => { const p = clockParts(date); return Date.UTC(p.year, p.month - 1, p.day); };
   const now = new Date();
-  const startOf = back => hourly
-    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() - back)
-    : new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+  // Whole hours are moments in time. Days are dates, because some last 23 or 25 hours.
+  const newest = hourly ? now - clockParts(now).minute * 60000 - now % 60000 : dayOf(now);
+  const length = hourly ? 3600000 : 86400000;
+  const totals = new Map();
+  for (const h of jobHistory) {
+    const date = new Date(h.start * 1000);
+    const period = hourly ? newest - Math.ceil((newest - date) / length) * length : dayOf(date);
+    totals.set(period, (totals.get(period) || 0) + h.jobs);
+  }
   return Array.from({ length: count }, (_, i) => {
-    const start = startOf(count - 1 - i), end = startOf(count - 2 - i);
-    const jobs = jobHistory
-      .filter(h => h.start * 1000 >= start && h.start * 1000 < end)
-      .reduce((sum, h) => sum + h.jobs, 0);
-    const label = start.toLocaleString([], hourly ? { hour: 'numeric' }
-      : chartRange === 'week' ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
-    const fullLabel = start.toLocaleString([], hourly ? { weekday: 'short', hour: 'numeric' }
-      : { weekday: 'short', month: 'short', day: 'numeric' });
-    return { jobs, label, fullLabel };
+    const period = newest - (count - 1 - i) * length;
+    const text = options => new Date(period).toLocaleString([], { timeZone: hourly ? timeZone() : 'UTC', ...options });
+    return {
+      jobs: totals.get(period) || 0,
+      label: text(hourly ? { hour: 'numeric' }
+        : chartRange === 'week' ? { weekday: 'short' } : { month: 'short', day: 'numeric' }),
+      fullLabel: text(hourly ? { weekday: 'short', hour: 'numeric' }
+        : { weekday: 'short', month: 'short', day: 'numeric' }),
+    };
   });
 }
 
@@ -752,7 +783,7 @@ function renderDevices(auto) {
 }
 
 function renderUsers(auto) {
-  const lastLogin = u => u.last_login_at ? new Date(u.last_login_at * 1000).toLocaleString() : 'Never signed in';
+  const lastLogin = u => u.last_login_at ? formatDate(u.last_login_at) : 'Never signed in';
   // An account from a method this server doesn't have (any more) can't sign in.
   const providerLabel = p => p === 'local' ? 'Local account' : p in SIGN_IN_METHODS ? escapeHtml(SIGN_IN_METHODS[p])
     : `<span style="text-transform:capitalize">${escapeHtml(p)}</span><div class="note">Not available on this server</div>`;
@@ -868,28 +899,6 @@ async function saveEditUser(e, id) {
   }
   editingUserId = null;
   refreshAll();
-}
-
-async function sendTestEmail(e) {
-  e.preventDefault();
-  const button = document.getElementById('email-test-button');
-  const result = document.getElementById('email-test-result');
-  button.disabled = true;
-  result.hidden = true;
-  try {
-    const res = await fetch('/api/email/test', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({to: fieldValue('email-test-to')})
-    });
-    result.className = res.ok ? 'success' : 'error';
-    result.textContent = res.ok ? 'Sent. Check that it arrived.'
-      : (await res.json().catch(() => ({}))).detail || 'Something went wrong. Try again.';
-  } catch (error) {
-    result.className = 'error';
-    result.textContent = "Can't reach the server.";
-  }
-  result.hidden = false;
-  button.disabled = false;
 }
 
 async function changeUserRole(id, role) {
@@ -1270,5 +1279,6 @@ window.addEventListener('hashchange', () => renderChart());
 refreshAll();
 setInterval(() => { if (editingPrinterId === null && editingDriverId === null && editingUserId === null) refreshAll({ auto: true }); }, 4000);
 </script>
+{% if user_role == 'admin' %}<script src="/static/settings.js?v={{ static_version }}"></script>{% endif %}
 </body>
 </html>
