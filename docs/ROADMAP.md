@@ -1,4 +1,4 @@
-# Roadmap (suggested order)
+# Roadmap
 1. **Run the tests in CI.** There is no test workflow yet, only the Docker image one. Then add `e2e-cups` and a Windows agent job (both unproven).
 2. **Real printer status**: every printer is marked online when it is added and never checked. Then show when each computer was last seen.
 3. **Windows E2E on CI**: `windows-driver.yml` installs and prints through a vendor driver and reads the job back from the print log. Still to add: a normal Windows 11 PC.
