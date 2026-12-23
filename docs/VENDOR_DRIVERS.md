@@ -84,7 +84,8 @@ print the PDF that the standard Windows driver sends. So choose their type on **
 On Linux, set the label size in the printer's settings, and the resolution if it isn't 203 dpi. A program that sends
 ZPL itself has to print "raw" (`lp -o raw`), or the commands are printed as text.
 
-Clients from version 0.1.0 don't know these types and still use the standard driver. USB printers don't work on Windows.
+Clients from version 0.1.0 don't know these types and still use the standard driver. PrintBridge only
+manages network printers. USB printers are left out on purpose.
 
 **Tested** by hand in December 2026, with a stand-in for the printer: 13 driver packages from the
 [Microsoft Update Catalog](https://catalog.update.microsoft.com) were read, and those for Zebra (two), TSC, SATO, Brother TD

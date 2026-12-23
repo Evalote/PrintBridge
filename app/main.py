@@ -286,7 +286,7 @@ def check_printer_address(address: str | None):
     if re.fullmatch(r"(usb|lpt|com|dot4_)\d+:?", (address or "").strip(), re.IGNORECASE):
         raise HTTPException(status_code=422, detail=(
             f"{address.strip()} is a port on one computer, not a network address. "
-            "Printers connected by USB can't be shared this way yet."))
+            "PrintBridge only manages network printers, not ones connected by USB."))
 
 
 @app.post("/api/printers")
