@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.mailer",
-               "app.rate_limit", "app.main"]
+               "app.printer_alerts", "app.printer_status", "app.rate_limit", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):
@@ -24,6 +24,8 @@ def _fresh_app(tmp_path, monkeypatch, env=None):
         monkeypatch.delenv(key, raising=False)
     for key in [k for k in os.environ if k.startswith(("PRINTBRIDGE_SMTP_", "PRINTBRIDGE_PUBLIC_URL"))]:
         monkeypatch.delenv(key)
+    # Tests must not contact the made-up printer addresses they use.
+    monkeypatch.setenv("PRINTBRIDGE_CHECK_SECONDS", "0")
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret-not-for-production")
     for k, v in (env or {}).items():
         monkeypatch.setenv(k, v)

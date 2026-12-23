@@ -81,7 +81,6 @@ To keep the server running all the time, [use Docker](docs/SERVER.md#docker).
   anything beyond a test.
 - **Treat quick codes like a door code.** Anyone who has one and can reach the
   server can add that printer, until you replace the code.
-- **"Online" isn't checked yet.** Every printer shows as online, even if it's switched off.
 - **The Windows app doesn't report print jobs.** The [command line client](agent/README.md) does.
 
 ## Help and more

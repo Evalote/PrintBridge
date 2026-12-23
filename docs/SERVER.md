@@ -75,6 +75,12 @@ With this set up, people who forget their password can get a link by email that
 lets them choose a new one. The link works once, for one hour. Without it, an
 admin sets a new password for them on the Users page.
 
+Every admin who has an email address on the Users page also gets an email when a
+printer goes offline: one that used to answer and has now been silent for three
+minutes. Printers that drop out together share one email, and there is no second
+email until the printer has been back online. This needs the
+[automatic check](#is-a-printer-online), so not `PRINTBRIDGE_CHECK_SECONDS=0`.
+
 You need an email account or mail server that may send messages. Your provider's
 help pages list its "SMTP" settings; many want an "app password" instead of
 your normal one. Then start the server with these settings:
@@ -127,8 +133,25 @@ All settings are environment variables, and all are optional.
 |---|---|
 | `PRINTBRIDGE_DATA_DIR` | Folder for the database and uploads. Default: `app/`, or `/data` in Docker |
 | `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: random at each start |
+| `PRINTBRIDGE_CHECK_SECONDS` | Seconds between checks of whether printers are online, at least 10. Default: 60. `0` turns the automatic check off |
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
 | `PRINTBRIDGE_SMTP_*`, `PRINTBRIDGE_PUBLIC_URL` | [Outgoing email](#outgoing-email). Default: off |
+
+## Is a printer online?
+
+Once a minute, the server opens a connection to each printer and closes it again
+without sending anything. **Check now** on the Printers page does the same right away.
+
+- **Online:** the printer answered. That doesn't mean it has paper or toner.
+- **Offline:** it didn't answer. It may be switched off, or a firewall may keep
+  the server from reaching it.
+- **Unknown:** it has no address, the server has never found its name, or it
+  hasn't been checked yet. Names that end in `.local` often don't work when the
+  server runs in Docker, so use the printer's IP address.
+
+With one of the usual printer ports, or none, in the address, the server also
+tries ports 9100, 631 and 80, because a printer that is busy printing may refuse
+the first one. With any other port, it tries only that one.
 
 ## Security limits
 
@@ -148,7 +171,6 @@ All settings are environment variables, and all are optional.
 
 ## Other limits
 
-- A printer's status always reads "online". The server doesn't check it.
 - Storage is SQLite and local files, on one server.
 
 ## Driver details and assignment

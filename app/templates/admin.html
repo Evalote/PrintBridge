@@ -140,9 +140,10 @@
           <div class="toolbar">
             <div class="search">{{ ui.icon("search") }}<input type="search" id="printers-search" oninput="render()" placeholder="Search printers…" aria-label="Search printers by name, location, address or code"></div>
             <select id="printers-status" onchange="render()" aria-label="Filter by status">
-              <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option>
+              <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option><option value="unknown">Unknown</option>
             </select>
             <select id="printers-driver" onchange="render()" aria-label="Filter by driver"></select>
+            {% if user_role == 'admin' %}<button class="secondary" id="check-printers" onclick="checkPrinters()" title="Check now whether each printer is online">{{ ui.icon("refresh") }} <span>Check now</span></button>{% endif %}
             <button class="secondary" onclick="exportPrinters()">{{ ui.icon("download") }} Export</button>
           </div>
           <div class="table-wrap">
@@ -284,7 +285,7 @@
               <label class="field">Username<input id="lu-username" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
               <label class="field">Password<input id="lu-password" type="password" placeholder="At least 8 characters" autocomplete="new-password"></label>
               <label class="field">Name<input id="lu-name" placeholder="Optional"></label>
-              <label class="field">Email<input id="lu-email" type="email" placeholder="Optional, for password resets"></label>
+              <label class="field">Email<input id="lu-email" type="email" placeholder="Optional, for resets and alerts"></label>
               <label class="field">Role<select id="lu-role">
                 <option value="user">Regular user (view only)</option>
                 <option value="admin">Admin (full access)</option>
@@ -299,11 +300,11 @@
               {% if email_status.state in ("on", "no_links") %}<span class="badge online"><span class="dot"></span>Set up</span>{% else %}<span class="muted">Not set up</span>{% endif %}</div>
             {% set guide = "https://github.com/Evalote/PrintBridge/blob/main/docs/SERVER.md#outgoing-email" %}
             {% if email_status.state == "off" %}
-            <p class="hint" style="margin-top:0">Without it, people can't reset their own password: an admin sets a new one with the pencil button. <a href="{{ guide }}" target="_blank" rel="noopener">How to set it up</a></p>
+            <p class="hint" style="margin-top:0">Without it, people can't reset their own password: an admin sets a new one with the pencil button. Nobody gets an email when a printer goes offline either. <a href="{{ guide }}" target="_blank" rel="noopener">How to set it up</a></p>
             {% elif email_status.state == "no_sender" %}
             <p class="hint" style="margin-top:0">The sender's address is missing: set <code>PRINTBRIDGE_SMTP_FROM</code>. <a href="{{ guide }}" target="_blank" rel="noopener">More about the settings</a></p>
             {% else %}
-            <p class="hint" style="margin-top:0">Sends as {{ email_status.sender }} through {{ email_status.host }}.</p>
+            <p class="hint" style="margin-top:0">Sends as {{ email_status.sender }} through {{ email_status.host }}. Admins with an email address hear when a printer goes offline.</p>
             {% if email_status.state == "no_links" %}<p class="hint">Password reset links are off until <code>PRINTBRIDGE_PUBLIC_URL</code> is set to this server's address. <a href="{{ guide }}" target="_blank" rel="noopener">More about the settings</a></p>{% endif %}
             <form class="form" style="margin-top:12px" onsubmit="sendTestEmail(event)">
               <label class="field">Send a test message to<input id="email-test-to" type="email" value="{{ (user.email or '') if user else '' }}" required></label>
@@ -521,11 +522,13 @@ function render({ auto = false } = {}) {
 }
 
 function renderDashboard(auto) {
-  const online = printersCache.filter(p => p.status === 'online').length;
+  const withStatus = status => printersCache.filter(p => p.status === status).length;
+  const unknown = withStatus('unknown');
   const active = devicesCache.filter(d => d.status === 'active').length;
   const installable = driversCache.filter(d => !d.problem).length;
   setText('stat-printers', printersCache.length);
-  setText('stat-printers-sub', printersCache.length ? `${online} online, ${printersCache.length - online} offline` : 'None added yet');
+  setText('stat-printers-sub', printersCache.length
+    ? `${withStatus('online')} online, ${withStatus('offline')} offline${unknown ? `, ${unknown} unknown` : ''}` : 'None added yet');
   setText('stat-devices', devicesCache.length);
   setText('stat-devices-sub', devicesCache.length ? `${active} with access` : 'None connected yet');
   setText('stat-drivers', driversCache.length);
@@ -765,7 +768,7 @@ function renderUsers(auto) {
       <td colspan="5"><form class="form-row" style="grid-template-columns: 1fr 1fr" onsubmit="saveEditUser(event, ${u.id})">
         <label class="field">Username<input id="edit-user-username" value="${escapeAttr(u.username)}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
         <label class="field">Name<input id="edit-user-name" value="${escapeAttr(u.name)}"></label>
-        <label class="field">Email<input id="edit-user-email" type="email" value="${escapeAttr(u.email)}" placeholder="Optional, for password resets"></label>
+        <label class="field">Email<input id="edit-user-email" type="email" value="${escapeAttr(u.email)}" placeholder="Optional, for resets and alerts"></label>
         <label class="field">New password<input id="edit-user-password" type="password" placeholder="Leave empty to keep it" autocomplete="new-password"></label>
         <div class="row-actions"><button type="submit">Save</button>
         <button type="button" class="secondary" onclick="editUser(null)">Cancel</button></div>
@@ -936,6 +939,29 @@ function labelDriverNote(p) {
     : `<div class="note warn">${icon('alert-triangle')} Windows computers can't add this printer until its maker's driver is assigned.</div>`;
 }
 
+function printerStatusHtml(p) {
+  const label = { online: 'Online', offline: 'Offline' }[p.status] || 'Unknown';
+  const note = p.status === 'offline'
+    ? (p.last_online_at ? `Last answered: ${timeAgo(p.last_online_at)}` : "Hasn't answered yet")
+    : p.checked_at ? escapeHtml(p.status_detail) : 'Not checked yet';
+  return `<span class="badge ${p.status}"><span class="dot"></span>${label}</span>${note ? `<div class="note">${note}</div>` : ''}`;
+}
+
+async function checkPrinters() {
+  const button = document.getElementById('check-printers'), label = button.querySelector('span');
+  button.disabled = true;
+  label.textContent = 'Checking…';
+  try {
+    const res = await fetch('/api/printers/check', { method: 'POST' });
+    if (!res.ok) throw new Error(`the server answered ${res.status}`);
+    await refreshAll();
+  } catch (error) {
+    alert(`Couldn't check the printers: ${error.message}`);
+  }
+  button.disabled = false;
+  label.textContent = 'Check now';
+}
+
 function printerRowHtml(p) {
   const code = `<button class="code-chip mono" onclick="copyCode('${p.quick_code}', this)" title="Click to copy"><span class="copy-label">${p.quick_code}</span>${icon('copy')}</button>`;
 
@@ -970,7 +996,7 @@ function printerRowHtml(p) {
       <td>${p.location ? `<span class="tag">${icon('map-pin')} ${escapeHtml(p.location)}</span>` : '—'}</td>
       <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
-      <td><span class="badge ${p.status}"><span class="dot"></span>${p.status === 'online' ? 'Online' : 'Offline'}</span></td>
+      <td>${printerStatusHtml(p)}</td>
       <td>${code}</td>
       <td class="end"><div class="row-actions">${actionsCell}</div></td>
     </tr>`;
