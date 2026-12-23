@@ -44,4 +44,4 @@ Explain commands for newcomers, prefer one-word entry points
 - Windows agent: needs elevated PowerShell. Job reader needs `wevtutil sl Microsoft-Windows-PrintService/Operational /e:true`.
 
 ## More
-`docs/RELEASING.md` (versions, downloads) · `docs/DOWNLOADS.md` (also the release notes) · `docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `TRUENAS.md`
+`README.md` is for people who aren't technical: keep it short and plain, and put details in `docs/SERVER.md` (running, settings, security limits) · `docs/RELEASING.md` (versions, downloads) · `docs/DOWNLOADS.md` (also the release notes) · `docs/HANDOFF.md` (history, status, what's verified vs not) · `docs/ROADMAP.md` · `docs/TESTING.md` (test workflow) · `docs/TEST_VM.md` (Proxmox test VM) · `docs/CONNECTIONS.md` (optional tools) · `CONTRIBUTING.md` · `TRUENAS.md`

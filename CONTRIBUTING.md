@@ -21,8 +21,8 @@ Don't put the details in a public issue. If the repository's **Security** tab
 offers "Report a vulnerability", use that. If it doesn't, open an issue that
 says only that you have a security report and would like a private contact.
 
-The limitations listed in the [README](README.md#known-limitations) are already
-known.
+The limitations listed in the [README](README.md#what-to-know-before-you-start) and
+the [server guide](docs/SERVER.md#security-limits) are already known.
 
 ## Set up for development
 

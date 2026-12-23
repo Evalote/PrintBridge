@@ -137,8 +137,8 @@ copy the key, so use HTTPS where you can.
 
 - **Vendor drivers install on Windows only.** If the printer has a driver
   package assigned in the admin console, the Windows agent installs it, and
-  goes back to the standard driver if it can't. The package must be a `.zip`
-  containing the driver's `.inf` file; setup programs are never run. On Linux
+  goes back to the standard driver if it can't. Setup programs
+  are never run. On Linux
   and macOS an assigned driver is ignored for now. See
   [`docs/VENDOR_DRIVERS.md`](../docs/VENDOR_DRIVERS.md).
 - Anyone with a quick code can pair a computer. An admin can cut one off with
