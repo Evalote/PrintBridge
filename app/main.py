@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import tempfile
 import time
 from pathlib import Path
@@ -87,6 +88,7 @@ def refuse_if_limited(wait: int):
 @app.on_event("startup")
 def on_startup():
     db.init_db()
+    settings.start_setup_guide()
     describe_older_uploads()
     name_older_uploads()
     if auth.nobody_can_manage():
@@ -303,6 +305,7 @@ class SettingsUpdate(BaseModel):
     time_zone: str = ""
     date_format: str = "ymd"
     update_check: bool = True
+    setup_guide: bool = False
 
 
 class MailSettings(BaseModel):
@@ -869,6 +872,21 @@ def revoke_device(device_id: int, _user: dict = Depends(require_admin)):
 
 # ---------- Pages ----------
 
+def network_address() -> str:
+    """This computer's address on its network, for people who open the console on
+    the server itself: 127.0.0.1 is no use on another computer. Empty if unknown,
+    or in a container, which only knows its own internal address."""
+    if any(os.path.exists(path) for path in ("/.dockerenv", "/run/.containerenv")):
+        return ""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # sends nothing, only picks the network that would be used
+            address = s.getsockname()[0]
+    except OSError:
+        return ""
+    return "" if address.startswith(("127.", "0.")) else address
+
+
 @app.get("/", response_class=HTMLResponse)
 def admin_page(request: Request):
     user = current_user(request)
@@ -886,6 +904,8 @@ def admin_page(request: Request):
         "user_role": effective_role,
         "sign_in_methods": addons.sign_in_methods,
         "system_settings": current_settings() if effective_role == "admin" else None,
+        "setup_guide": effective_role == "admin" and settings.get("setup_guide"),
+        "network_address": network_address(),
     })
 
 

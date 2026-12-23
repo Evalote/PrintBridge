@@ -134,5 +134,5 @@ easiest free option).
   `ip addr` via SSH), not `127.0.0.1` or a Tailscale/VPN address unless
   your desktop is on that same network.
 - **Turn login on**: the console is open until an auth method exists. Create the
-  first account (it becomes the admin) under Users right after deploying, and
+  first account (it becomes the admin) in the setup guide right after deploying, and
   don't expose port 8000 to the open internet.

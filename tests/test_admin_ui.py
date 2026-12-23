@@ -237,7 +237,7 @@ def test_dashboard_chart_and_lost_connection(client, live_url, browser_page):
         client.post("/api/print-jobs", headers={"Authorization": f"Bearer {key}"},
                     json={"printer_id": printer["id"], "external_job_id": number, "job_name": HTML_BREAKOUT})
     page = browser_page
-    page.goto(live_url)
+    page.goto(f"{live_url}/#dashboard")
     page.wait_for_selector("#jobs-chart .bar")
     for period in ("day", "week", "month"):
         page.click(f"[data-range={period}]")
@@ -342,7 +342,7 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     page.goto(f"{live_url}/#local-users")
     page.fill("#lu-username", "Billy")
     page.fill("#lu-password", "password1")
-    page.click("text=Create account")
+    page.click("#page-local-users >> text=Create account")
     page.wait_for_selector("#login-username")  # the first account turns on sign-in
     sign_in("billy", "password1")
 
@@ -375,7 +375,7 @@ def test_create_edit_and_reset_an_account(client, live_url, browser_page, monkey
     page.wait_for_selector("#reset-done")
     page.click("text=Go to sign in")
     sign_in("billy", "password2")
-    page.wait_for_selector("#page-dashboard.active")
+    page.wait_for_selector("#page-setup.active")  # nothing is set up yet
 
 
 def test_a_regular_user_changes_their_own_password(client, live_url, browser_page):

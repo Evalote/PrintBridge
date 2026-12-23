@@ -10,6 +10,7 @@
       <nav class="sidebar-nav">
         {% set pages = [("dashboard", "layout-grid", "Dashboard"), ("printers", "printer", "Printers"),
                         ("drivers", "file-text", "Drivers"), ("devices", "devices", "Devices")] %}
+        {% if setup_guide %}{% set _ = pages.insert(0, ("setup", "list-check", "Setup guide")) %}{% endif %}
         {% if user_role == 'admin' %}
         {% for method in sign_in_methods %}{% set _ = pages.append((method.id, method.icon, method.product)) %}{% endfor %}
         {% set _ = pages.append(("local-users", "users", "Users")) %}
@@ -41,7 +42,7 @@
 
     <div class="main-content">
       <div class="topbar">
-        <div class="crumbs">Admin<span>/</span><strong id="crumb">Dashboard</strong></div>
+        <div class="crumbs">Admin<span>/</span><strong id="crumb">{{ "Setup guide" if setup_guide else "Dashboard" }}</strong></div>
         <div class="row">
           {% if user_role == 'admin' %}<a class="badge offline" id="update-badge" href="https://github.com/Evalote/PrintBridge/releases/latest" target="_blank" rel="noopener" hidden>{{ ui.icon("download") }}<span id="update-badge-text"></span></a>{% endif %}
           <span class="badge" id="server-status" role="status"><span class="dot"></span><span>Connecting…</span></span>
@@ -50,8 +51,10 @@
       </div>
       <div class="pages">
 
+      {% if setup_guide %}{% include "_setup.html" %}{% endif %}
+
       <!-- Dashboard -->
-      <section class="page-section active" id="page-dashboard">
+      <section class="page-section{{ '' if setup_guide else ' active' }}" id="page-dashboard">
         <div class="page-header">
           <div><h1>Dashboard</h1><p class="sub">Your printers, the computers that use them, and what gets printed</p></div>
           <div class="row">
@@ -348,16 +351,18 @@
     </div>
   </div>
 
+{% if setup_guide %}<script src="/static/setup.js?v={{ static_version }}"></script>{% endif %}
 <script>
 const SIGN_IN_METHODS = {};
 {% for method in sign_in_methods %}
 SIGN_IN_METHODS[{{ method.id | tojson }}] = {{ method.name | tojson }};
 {% endfor %}
+const SETUP_GUIDE = {{ setup_guide | tojson }};
 const PAGE_TITLES = Object.fromEntries(
   [...document.querySelectorAll('[data-page]')].map(el => [el.dataset.page, el.dataset.title || el.textContent.trim()]));
 
 function showPage(page) {
-  if (!(page in PAGE_TITLES)) page = 'dashboard';
+  if (!(page in PAGE_TITLES)) page = SETUP_GUIDE ? 'setup' : 'dashboard';
   document.querySelectorAll('.page-section').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
   document.querySelectorAll('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page));
   document.getElementById('crumb').textContent = PAGE_TITLES[page];
@@ -577,6 +582,7 @@ function render({ auto = false } = {}) {
   renderDrivers(auto);
   renderDevices(auto);
   if (IS_ADMIN) renderUsers(auto);
+  if (SETUP_GUIDE) renderSetup();
 }
 
 function renderDashboard(auto) {
@@ -1127,6 +1133,18 @@ async function deletePrinter(id) {
   refreshAll();
 }
 
+// Returns what went wrong, or '' if the printer was added.
+async function createPrinter(printer) {
+  try {
+    const res = await fetch('/api/printers', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(printer)
+    });
+    return res.ok ? '' : (await res.json().catch(() => ({}))).detail || 'The printer could not be added. Try again.';
+  } catch (error) {
+    return 'The server could not be reached.';
+  }
+}
+
 async function addPrinter(e) {
   e.preventDefault();
   const name = document.getElementById('p-name').value.trim();
@@ -1134,13 +1152,9 @@ async function addPrinter(e) {
   const printer_uri = document.getElementById('p-uri').value.trim();
   const kind = document.getElementById('p-kind').value;
   if (!name) return;
-  const res = await fetch('/api/printers', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name, location, printer_uri, kind})
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    alert(`Couldn't add ${name}: ${err.detail || 'unknown error'}`);
+  const error = await createPrinter({name, location, printer_uri, kind});
+  if (error) {
+    alert(`Couldn't add ${name}: ${error}`);
     return;
   }
   document.getElementById('p-name').value = '';
@@ -1266,8 +1280,22 @@ async function uploadDriver(e) {
   refreshAll();
 }
 
+// The address this console is open on, or '' if other computers can't use it.
+function currentAddress() {
+  return /^(localhost|.*\.localhost|127\..*|\[::1\])$/.test(location.hostname) ? '' : location.origin;
+}
+
+// The server's own network address, when the console is open on the server itself.
+const NETWORK_ADDRESS = {{ network_address | tojson }};
+
+// What to type in the app on another computer.
+function serverAddress() {
+  return currentAddress() || SETTINGS.public_url
+    || (NETWORK_ADDRESS ? `${location.protocol}//${NETWORK_ADDRESS}${location.port && `:${location.port}`}` : location.origin);
+}
+
 function copyServerAddress(button) {
-  copyCode(location.origin, button);
+  copyCode(serverAddress(), button);
 }
 
 async function copyCode(code, el) {
@@ -1326,14 +1354,14 @@ async function regenerateCode(printerId) {
   refreshAll();
 }
 
-document.querySelectorAll('.server-address').forEach(el => { el.textContent = location.origin; });
+document.querySelectorAll('.server-address').forEach(el => { el.textContent = serverAddress(); });
 const dropzone = document.getElementById('dropzone');
 for (const [event, over] of [['dragover', true], ['dragleave', false], ['drop', false]]) {
   dropzone?.addEventListener(event, () => dropzone.classList.toggle('over', over));
 }
 dropzone?.addEventListener('dragover', e => e.preventDefault());  // tells the browser that dropping is allowed
 dropzone?.addEventListener('drop', dropFiles);
-if (IS_ADMIN) document.getElementById('p-kind').innerHTML = kindOptionsHtml('office');
+document.querySelectorAll('#p-kind, #setup-kind').forEach(el => { el.innerHTML = kindOptionsHtml('office'); });
 showThemeButton();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showThemeButton);
 if (location.hash) showPage(location.hash.slice(1));
