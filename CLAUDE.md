@@ -30,6 +30,7 @@ Explain commands for newcomers, prefer one-word entry points
 - The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision).
 - Two printers can't have names that become the same queue name on a computer (`queue_name` in `app/main.py` must match the agent's `sanitize_queue_name`).
 - Label and receipt printers (`printers.kind` other than `office`) never fall back to the standard Windows driver: it sends PDF, which they can't print. `PrinterKind` in `app/main.py` must match the agent's `LABEL_KINDS`.
+- PrintBridge manages network printers only. Don't add support for USB printers (owner's decision, 2026-12).
 - Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
 - Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
 - Google/Microsoft sign-in is not in this repository (owner's decision, 2026-12): it lives in a private add-on and is parked. Don't add it back or advertise it here. `app/addons.py`, `auth.start_session` and the `users` table are what the add-on relies on; keep them working. An add-on must never join accounts by email: an email claim isn't proof of identity.

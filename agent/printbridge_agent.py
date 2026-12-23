@@ -580,7 +580,7 @@ def raw_port(uri: str) -> tuple[str, int]:
     printers listen there, but an admin can switch it off."""
     match = re.fullmatch(r"(socket|ipps?|https?)://([A-Za-z0-9._-]+)(?::(\d{1,5}))?(?:/.*)?", uri)
     if not match:
-        raise DriverError(f"vendor drivers can't be used with the address '{uri}' yet")
+        raise DriverError(f"vendor drivers can't be used with the address '{uri}'")
     scheme, host, port = match.groups()
     return host, int(port) if scheme == "socket" and port else 9100
 
@@ -740,7 +740,7 @@ def install_printer(printer: dict, server: str = "", key: str | None = None,
         return None
     if LOCAL_PORT_RE.fullmatch(printer["printer_uri"].strip()):
         print(f"  '{printer['printer_uri'].strip()}' is a port on one computer, not a network address.")
-        print("  Printers connected by USB can't be added this way yet.")
+        print("  PrintBridge only manages network printers, not ones connected by USB.")
         return None
 
     system = platform.system()
