@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 # Keep equal to __version__ in app/__init__.py (a test checks this).
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # True in the downloadable program, which carries its own copy of Python.
 PACKAGED = getattr(sys, "frozen", False)
