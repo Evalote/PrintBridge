@@ -29,6 +29,15 @@ try {
     if ($LASTEXITCODE) { throw 'The agent failed' }
     Get-Printer -Name PB_Smoke | Format-Table Name, DriverName, PortName
     if (@(Invoke-RestMethod "$base/api/devices").Count -ne 1) { throw 'The server did not record this computer' }
+    $account = @{ username = 'admin'; password = 'smoke-test-1' } | ConvertTo-Json
+    Invoke-RestMethod "$base/api/users" -Method Post -ContentType 'application/json' -Body $account | Out-Null
+    Invoke-RestMethod "$base/auth/login/local" -Method Post -ContentType 'application/json' -Body $account -SessionVariable session | Out-Null
+    Invoke-RestMethod "$base/api/settings/https" -Method Put -ContentType 'application/json' -WebSession $session `
+        -Body (@{ addresses = '192.168.1.10' } | ConvertTo-Json) | Out-Null
+    $output = & $Agent --server $base --code $printer.quick_code --device-name smoke-box
+    $output
+    if ($LASTEXITCODE -or "$output" -notmatch 'connection is encrypted') { throw 'The agent did not switch to HTTPS' }
+    if (@(Invoke-RestMethod "$base/api/devices" -WebSession $session).Count -ne 1) { throw 'The agent lost its key when it switched to HTTPS' }
     Write-Output 'PASSED'
 } finally {
     taskkill /PID $process.Id /T /F | Out-Null

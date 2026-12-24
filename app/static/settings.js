@@ -17,6 +17,7 @@ async function sendSettings(result, method, url, body) {
       headers: isFile || !body ? {} : {'Content-Type': 'application/json'},
     });
     const answer = await res.json().catch(() => ({}));
+    result.dataset.status = res.status;
     if (!res.ok) {
       showResult(result, false, typeof answer.detail === 'string' ? answer.detail
         : answer.detail?.[0]?.msg || 'The request could not be completed. Try again.');
@@ -100,6 +101,56 @@ function showAddress() {
   const field = document.getElementById('public-url');
   field.value = SETTINGS.public_url;
   show('local-address', !SETTINGS.public_url && !field.matches(':disabled'));
+}
+
+// Where this console answers HTTPS: the same port, so 80 has to be written out.
+function httpsAddress() {
+  const first = SETTINGS.https.addresses[0];
+  const host = currentAddress() || !first ? location.hostname : first.includes(':') ? `[${first}]` : first;
+  return `https://${host}:${location.port || (location.protocol === 'https:' ? 443 : 80)}`;
+}
+
+async function saveHttps(e) {
+  e.preventDefault();
+  const result = e.target.querySelector('.result');
+  const values = formValues(e.target);
+  let saved = await sendSettings(result, 'PUT', '/api/settings/https', values);
+  if (!saved && result.dataset.status === '409' && SETTINGS.https.available
+      && confirm(`${result.textContent}\n\nMake a new certificate?`)) {
+    saved = await sendSettings(result, 'PUT', '/api/settings/https', { ...values, replace: true });
+  }
+  if (saved) e.target.elements.addresses.value = SETTINGS.https.addresses.join(', ');
+}
+
+async function saveHttpsRequired(e) {
+  e.preventDefault();
+  if (await sendSettings(e.target.querySelector('.result'), 'PUT', '/api/settings/https/required', formValues(e.target))) showAddress();
+}
+
+function showHttps() {
+  const { on, set_by_environment: managed, required, fingerprint } = SETTINGS.https;
+  const secure = location.protocol === 'https:';
+  document.getElementById('https-badge').className = `badge ${on ? 'online' : ''}`;
+  document.querySelector('#https-badge > :last-child').textContent = on ? 'On' : 'Off';
+  show('https-on', on);
+  show('https-install', !managed);
+  show('https-open', !secure);
+  show('https-opened', secure);
+  show('https-first', !secure);
+  const link = document.getElementById('https-link');
+  link.href = link.textContent = httpsAddress();
+  document.querySelector('#https-on [name=required]').disabled = !secure && !required;
+  document.querySelector('#https-on form button').disabled = !secure && !required;
+  const form = document.getElementById('https-form');
+  if (!form) return;
+  document.getElementById('https-button').textContent = on ? 'Save' : 'Turn on HTTPS';
+  document.getElementById('https-button').classList.toggle('secondary', on);
+  const field = form.elements.addresses;
+  if (!field.value && (currentAddress() || SETTINGS.public_url || NETWORK_ADDRESS)) {
+    field.value = new URL(serverAddress()).hostname.replace(/[[\]]/g, '');
+  }
+  show('https-fingerprint', on);
+  document.querySelector('#https-fingerprint code').textContent = fingerprint;
 }
 
 // Any picture the browser can show becomes a small PNG, so emails stay small.
@@ -190,6 +241,7 @@ function showSettings() {
   if (logo) preview.src = `/branding/logo.png?v=${logo}`;
   show('logo-remove', Boolean(logo));
   document.getElementById('lu-password').placeholder = `At least ${shortest} characters`;
+  showHttps();
 }
 
 showSettings();

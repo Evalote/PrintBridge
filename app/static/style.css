@@ -392,3 +392,12 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
   .setup-step > :not(.step-header) { margin-left: 0; }
   .toolbar .search { max-width: none; flex-basis: 100%; }
 }
+
+/* ---------- HTTPS ---------- */
+#https-card .steps { margin: 12px 0 0; }
+#https-card .steps .row { margin-top: 10px; }
+#https-on { font-size: 13px; }
+#https-on + .form { padding-top: 16px; border-top: 1px solid var(--border); }
+#https-fingerprint { margin-top: 14px; font-size: 13px; }
+#https-fingerprint summary { cursor: pointer; color: var(--accent); }
+#https-fingerprint code { display: block; margin-top: 8px; overflow-wrap: anywhere; }

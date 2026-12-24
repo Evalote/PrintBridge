@@ -41,6 +41,16 @@ class ClientError(Exception):
     """Something went wrong. The message is shown to the person."""
 
 
+class UntrustedServer(ClientError):
+    """The server made its own HTTPS certificate, and the person has to say
+    whether that is right. remember_certificate() is their yes."""
+
+    def __init__(self, untrusted: agent.UntrustedCertificate):
+        super().__init__(f"{untrusted}.")
+        self.address, self.certificate = untrusted.server, untrusted.certificate
+        self.fingerprint, self.changed = untrusted.fingerprint, untrusted.changed
+
+
 class SignedOut(ClientError):
     """The server wants this person to sign in (again)."""
 
@@ -63,13 +73,24 @@ def load_settings() -> dict:
 
 
 def save_settings(**changes):
-    """Only the server's address and the last username go in here, never a password."""
+    """Only the server's address, its certificate and the last username go in here, never a password."""
     path = settings_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({**load_settings(), **changes}), encoding="utf-8")
     except OSError as e:
         raise ClientError(f"Couldn't save the settings: {e}")
+
+
+def known_certificates() -> dict:
+    """{address: certificate} of servers that made their own."""
+    certificates = load_settings().get("certificates")
+    return certificates if isinstance(certificates, dict) else {}
+
+
+def remember_certificate(address: str, certificate: str | None):
+    if known_certificates().get(address) != certificate:
+        save_settings(certificates={**known_certificates(), address: certificate})
 
 
 # ---------- Talking to the server ----------
@@ -100,8 +121,8 @@ class Server:
     """A PrintBridge server and, once signed in, this person's session. The
     session is only kept in memory, so closing the app signs them out."""
 
-    def __init__(self, address: str, info: dict):
-        self.address = address
+    def __init__(self, address: str, info: dict, certificate: str | None = None):
+        self.address, self.certificate = address, certificate
         self.login_required = bool(info.get("login_required"))
         self.providers = [p for p in info.get("providers", []) if p in ("google", "microsoft")]
         self.password_reset = bool(info.get("password_reset"))
@@ -109,10 +130,15 @@ class Server:
 
     def sign_out(self):
         cookies = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        self._opener = urllib.request.build_opener(cookies)
+        self._opener = urllib.request.build_opener(
+            cookies, urllib.request.HTTPSHandler(context=agent.tls_context(self.certificate)))
+
+    def remember(self):
+        save_settings(server=self.address)
+        remember_certificate(self.address, self.certificate)
 
     def request(self, path: str, payload: dict | None = None):
-        return _request(self._opener, self.address + path, payload)[0]
+        return _request(self._opener, self.address + path, payload)
 
     def sign_in(self, username: str, password: str):
         """`username` can be an email too. Servers up to 0.1.0 only know the field "email"."""
@@ -126,13 +152,12 @@ class Server:
         return self.request("/api/printers")
 
 
-def _request(opener, url: str, payload: dict | None = None, timeout: float = 10) -> tuple:
-    """Returns the answer and the address it finally came from."""
+def _request(opener, url: str, payload: dict | None = None, timeout: float = 10):
     data = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
         with opener.open(request, timeout=timeout) as response:
-            return json.loads(response.read()), response.geturl()
+            return json.loads(response.read())
     except urllib.error.HTTPError as e:
         try:
             detail = json.loads(e.read())["detail"]
@@ -147,21 +172,21 @@ def _request(opener, url: str, payload: dict | None = None, timeout: float = 10)
 
 
 def connect(text: str) -> Server:
-    """Finds the PrintBridge server someone means, or raises ClientError."""
+    """Finds the PrintBridge server someone means, or raises ClientError. If it
+    offers HTTPS, the address it returns uses that."""
     answered = False
     problem = None
     for address in possible_addresses(text):
         try:
-            info, final = _request(urllib.request.build_opener(), f"{address}/api/client/info", timeout=5)
-        except ClientError as e:
-            problem = e
-            answered = answered or isinstance(e.__cause__, (urllib.error.HTTPError, ValueError))
-            continue
-        if isinstance(info, dict) and info.get("app") == "PrintBridge":
-            # The server may have sent us on, for example from http to https.
+            final, certificate, info = agent.find_server(address, known_certificates().get(agent.https_address(address)))
             parts = urllib.parse.urlsplit(final)
-            return Server(f"{parts.scheme}://{parts.netloc}", info)
-        answered = True
+            return Server(f"{parts.scheme}://{parts.netloc}", info, certificate)
+        except agent.UntrustedCertificate as e:
+            raise UntrustedServer(e) from e
+        except (urllib.error.HTTPError, ValueError):
+            answered = True
+        except (OSError, http.client.HTTPException) as e:
+            problem = f"The server can't be reached ({getattr(e, 'reason', None) or e})."
     if answered:
         raise ClientError("Something answered there, but not a PrintBridge server that works with this app. "
                           "Check the address, or ask your admin to update the server.")
@@ -331,12 +356,13 @@ class _Lines:
         pass
 
 
-def install(server: str, code: str, report=lambda line: None) -> dict:
-    """Pairs this computer and installs the printer, right here. Returns
-    {"ok", "message", "log"}."""
+def install(server: str, code: str, report=lambda line: None, fingerprint: str = "") -> dict:
+    """Pairs this computer and installs the printer, right here. `fingerprint` is
+    that of the certificate the person's app uses. Returns {"ok", "message", "log"}."""
     output = _Lines(report)
     with contextlib.redirect_stdout(output):
         try:
+            server = agent.secure_server(server, lambda untrusted: untrusted.fingerprint == fingerprint)
             result = agent.redeem_code(server, code, socket.gethostname())
             key = result.get("device_key") or agent.load_key(server)
             failed = [p["name"] for p in result["printers"] if not agent.install_printer(p, server, key)]
@@ -352,15 +378,18 @@ def install(server: str, code: str, report=lambda line: None) -> dict:
     return {"ok": True, "message": f"{names} is ready to use.", "note": note, "log": output.lines}
 
 
-def add_printer(server: str, code: str, report=lambda line: None, program: list[str] | None = None) -> dict:
+def add_printer(server: str, code: str, report=lambda line: None, program: list[str] | None = None,
+                certificate: str | None = None) -> dict:
     """Adds a printer, with Windows' permission prompt where one is needed."""
+    fingerprint = agent.fingerprint(certificate) if certificate else ""
     if platform.system() != "Windows":
-        return install(server, code, report)
+        return install(server, code, report, fingerprint)
     token = secrets.token_urlsafe(24)
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(0.5)
         port = str(listener.getsockname()[1])
-        helper = _start_as_administrator((program or this_program()) + ["--add-printer", server, code, port, token])
+        helper = _start_as_administrator((program or this_program()) + ["--add-printer", server, code, port, token]
+                                         + ([fingerprint] if fingerprint else []))
         while True:
             running = helper.running()
             try:
@@ -445,7 +474,7 @@ def _ask_about_publisher(name: str) -> bool:
     return ctypes.windll.user32.MessageBoxW(None, text, "PrintBridge", question | no_is_default | in_front) == 6  # Yes
 
 
-def run_as_helper(server: str, code: str, port: str, token: str):
+def run_as_helper(server: str, code: str, port: str, token: str, fingerprint: str = ""):
     """The administrator copy: adds the printer and reports to the app."""
     if agent.PACKAGED:
         agent.prepare_packaged_program()
@@ -457,7 +486,7 @@ def run_as_helper(server: str, code: str, port: str, token: str):
                 connection.sendall(json.dumps(message).encode() + b"\n")
 
         connection.sendall(token.encode() + b"\n")
-        result = install(server, code, lambda line: send({"line": line}))
+        result = install(server, code, lambda line: send({"line": line}), fingerprint)
         if result["ok"]:
             try:
                 job_reports.set_up()

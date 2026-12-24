@@ -76,9 +76,9 @@ To keep the server running all the time, [use Docker](docs/SERVER.md#docker).
 
 ## What to know before you start
 
-- **Keep it on a network you trust.** Don't put it on the internet. It has no
-  encryption of its own, so [add HTTPS](docs/SERVER.md#security-limits) for
-  anything beyond a test.
+- **Keep it on a network you trust.** Don't put it on the internet. For
+  anything beyond a test, [turn on HTTPS](docs/HTTPS.md) on the System settings
+  page, so that passwords are encrypted.
 - **Treat quick codes like a door code.** Anyone who has one and can reach the
   server can add that printer, until you replace the code.
 - **Print jobs are reported from Windows computers with the app, even while it is closed.** Only for printers added with PrintBridge. [What is sent](agent/README.md#print-jobs-on-windows)

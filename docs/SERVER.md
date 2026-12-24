@@ -43,7 +43,7 @@ python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python scripts/get_7zip.py      # opens .7z and .exe driver packages
-uvicorn app.main:app --host 0.0.0.0 --reload
+python -m app.serve
 ```
 
 ## Accounts and roles
@@ -138,6 +138,7 @@ of the app. Then restart the server.
   new passwords only) and when people have to sign in again: 8 hours to 30 days
   after they signed in, or never. The default is 14 days. With "Never", a browser
   still forgets someone who hasn't opened the console for 400 days.
+- **Secure connection (HTTPS):** see [`HTTPS.md`](HTTPS.md).
 - **Date and time:** one time zone and format for everyone. The default format is
   the international standard (ISO 8601), such as 2026-12-31 14:30. Until you
   select a time zone, the console uses the one of each person's browser.
@@ -179,6 +180,7 @@ console, under [System settings](#other-system-settings).
 | `SESSION_SECRET_KEY` | Signs the sign-in cookie. Default: a random key, kept in the file `session_key` in the data folder |
 | `PRINTBRIDGE_CHECK_SECONDS` | Seconds between checks of whether printers are online, at least 10. Default: 60. `0` turns the automatic check off |
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
+| `PRINTBRIDGE_HTTPS_CERTIFICATE`, `PRINTBRIDGE_HTTPS_KEY` | [Your own certificate](HTTPS.md#your-own-certificate). Default: off, or one the server makes |
 | `PRINTBRIDGE_SMTP_*`, `PRINTBRIDGE_PUBLIC_URL` | [Outgoing email](#outgoing-email). Default: off |
 
 ## Finding printers on the network
@@ -232,11 +234,11 @@ the first one. With any other port, it tries only that one.
 - Wrong guesses are limited over any 5 minutes: 10 passwords per account from
   one address, 50 sign-ins per address, and 30 quick codes per address. Reset emails are limited to 3 per account and
   10 per address in 15 minutes. Good
-  sign-ins and valid codes don't count. Behind a reverse proxy, start uvicorn
+  sign-ins and valid codes don't count. Behind a reverse proxy, start the server
   with `--forwarded-allow-ips <proxy address>`, or everyone appears to share
   the proxy's address and its limits.
-- The server speaks plain HTTP. Put it behind an HTTPS reverse proxy for
-  anything beyond a trusted test network, and don't expose it to the internet.
+- Until you [turn on HTTPS](HTTPS.md), passwords cross the network unencrypted.
+  Don't expose the server to the internet, with or without it.
 
 ## Other limits
 
