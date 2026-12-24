@@ -1,5 +1,6 @@
 """What the driver upload accepts, how it opens packages, and what it refuses."""
 import io
+import lzma
 import os
 import struct
 import sys
@@ -53,6 +54,46 @@ def make_cab(files: dict) -> bytes:
     return header + struct.pack("<IHH", first_data, 1, 0) + entries + block
 
 
+def make_program(extra: bytes = b"") -> bytes:
+    return b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + bytes(200) + extra
+
+
+def change_calls(program: bytes) -> bytes:
+    """What Inno Setup does to a program before packing it."""
+    out = bytearray(program)
+    for start in range(0, len(out), 0x10000):
+        size, i = min(0x10000, len(out) - start), 0
+        while i < size - 4:
+            at = start + i
+            if out[at] not in (0xE8, 0xE9):
+                i += 1
+                continue
+            if out[at + 4] in (0, 0xFF):
+                address = int.from_bytes(out[at + 1:at + 4], "little")
+                if address & 0x800000:
+                    out[at + 4] ^= 0xFF
+                out[at + 1:at + 4] = ((address + at + 5) & 0xFFFFFF).to_bytes(3, "little")
+            i += 5
+    return bytes(out)
+
+
+def make_inno_setup(*files: bytes, packs: int = 1) -> bytes:
+    """Laid out like Epson's ET-2800 driver: the files one after the other as LZMA2,
+    in one pack or in several, and then Inno Setup's own data."""
+    def pack(data):
+        return b"zlb\x1a\x16" + lzma.compress(
+            data, lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 8 * 1024 ** 2}])
+
+    data = b"".join(map(change_calls, files))
+    step = len(data) // packs + 1
+    packed = b"".join(pack(data[i:i + step]) for i in range(0, len(data), step))
+    return make_program(b"zlb\x1a, but not packed data") + packed + b"Inno Setup Setup Data (6.1.0) (u)" + bytes(100)
+
+
+# Bytes that look like call instructions, over more than one of the 64 KB blocks.
+CALLS = b"".join(b"\xe8" + struct.pack("<I", n * 7919 % 2 ** 24 | (0xFF000000 if n % 2 else 0)) for n in range(30_000))
+
+
 def stored_zip(client, driver) -> zipfile.ZipFile:
     return zipfile.ZipFile(client.main.UPLOAD_DIR / driver["filename"])
 
@@ -78,6 +119,34 @@ def test_packages_are_opened(client, filename, data):
     assert zf.read(inf) == INF  # unchanged, or its signature would break
     assert sorted(p.name for p in client.main.UPLOAD_DIR.iterdir()) == [
         driver["filename"], driver["filename"][:-4] + "_extracted"]
+
+
+@needs_7zip
+@pytest.mark.parametrize("packs", [1, 3])
+@pytest.mark.parametrize("archive", [
+    make_zip({"Epson/WINX64/pbtest.inf": INF, "Epson/WINX64/calls.dll": CALLS}), SEVEN_Z], ids=["zip", "7z"])
+def test_inno_setup_with_a_package_inside(client, archive, packs):
+    program = make_inno_setup(make_program(), make_program(archive), make_program(bytes(100_000)), packs=packs)
+    r = upload(client, ("ET2800.exe", program))
+    assert r.status_code == 200, r.text
+    driver = r.json()
+    assert driver["windows_models"] == MODELS and driver["filename"] == "ET2800.zip"
+    zf = stored_zip(client, driver)
+    assert zf.read(next(n for n in zf.namelist() if n.endswith(".inf"))) == INF
+    if archive is not SEVEN_Z:
+        assert zf.read("WINX64/calls.dll") == CALLS
+
+
+@needs_7zip
+def test_inno_setup_without_a_driver(client, monkeypatch):
+    program = make_inno_setup(make_program(make_zip({"readme.txt": b"x"})))
+    assert "probably downloads the driver" in refusal(client, ("ET2800_Lite.exe", program))
+    monkeypatch.setattr(driver_upload, "DOWNLOADER_BYTES", 0)
+    assert "drop that whole folder here" in refusal(client, ("big.exe", program))
+    cut = program[:program.index(b"zlb\x1a\x16") + 40] + b"Inno Setup Setup Data ("
+    assert "without running it" in refusal(client, ("cut.exe", cut))
+    monkeypatch.setattr(driver_upload, "MAX_UNPACKED_BYTES", 10)
+    refusal(client, ("huge.exe", program))
 
 
 def test_a_dropped_folder_keeps_only_the_driver(client):

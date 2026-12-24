@@ -94,8 +94,11 @@ receipt printers, Zebra's own `.exe` download, and Mac.
 
 ## Limits to know about
 - **Setup programs are never run.** The server only looks for a driver inside a `.exe`. It can open
-  ones made as a self-extracting archive or with NSIS. InstallShield and Inno Setup programs, and `.msi`
-  files, can't be opened; the console then says to drop the unpacked folder instead.
+  ones made as a self-extracting archive or with NSIS, and ones made with Inno Setup that hold such an archive, as
+  Epson's do. InstallShield programs, Inno Setup programs with loose driver files, and `.msi` files can't be opened;
+  the console then says to drop the unpacked folder instead.
+- **Small setup programs often hold no driver.** Epson's "Combo Package Installer" (2 MB) downloads it while it runs.
+  Upload the larger "Printer Driver" file from the same page instead.
 - **The checksum catches damage, not an attacker on plain HTTP**, since it travels with the
   file. The signature is the real protection. Use HTTPS where you can.
 - **Anyone with a quick code can pair, and so download that printer's driver.**

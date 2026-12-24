@@ -7,8 +7,8 @@ uploaded package often declares many names, so the server lists them at upload
 time and an admin picks one. Nothing in the package is ever executed here.
 
 Format reference: Microsoft Learn, "INF Manufacturer section" and "INF Models
-section". Operating system version limits in an .inf are not evaluated: if a
-driver needs a newer Windows, Windows refuses it and the agent falls back.
+section". Operating system version limits in an .inf only decide which .inf comes
+first: if a driver needs a newer Windows, Windows refuses it and the agent falls back.
 """
 
 import hashlib
@@ -43,8 +43,10 @@ def is_safe_member(name: str) -> bool:
 
 def windows_models(zip_path: Path) -> list[dict]:
     """[{"name": driver name, "arch": "x64"|"arm64"|"x86", "inf": path in zip}, ...]
-    Empty when the file isn't a zip or holds no Windows printer driver."""
-    models = []
+    Empty when the file isn't a zip or holds no Windows printer driver.
+    The agent uses the first .inf that fits, so those for Windows 10 and 11 come
+    first: Epson has a second one, with the same names, for older versions."""
+    models, older = [], []
     try:
         with zipfile.ZipFile(zip_path) as zf:
             entries = zf.infolist()
@@ -53,11 +55,14 @@ def windows_models(zip_path: Path) -> list[dict]:
             infs = [e for e in entries
                     if e.filename.lower().endswith(".inf") and e.file_size <= MAX_INF_BYTES]
             for entry in infs[:MAX_INF_FILES]:
-                for name, arch in parse_inf(decode(zf.read(entry))):
-                    models.append({"name": name, "arch": arch, "inf": entry.filename})
+                text = decode(zf.read(entry))
+                current = set(parse_inf(text, current_only=True))
+                for name, arch in parse_inf(text):
+                    model = {"name": name, "arch": arch, "inf": entry.filename}
+                    (models if (name, arch) in current else older).append(model)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, ValueError):
         return []  # damaged, password-protected or unsupported compression
-    return models
+    return models + older
 
 
 def inf_version(path: Path) -> str | None:
@@ -116,8 +121,9 @@ def decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
-def parse_inf(text: str) -> list[tuple[str, str]]:
-    """Returns the (driver name, architecture) pairs a printer .inf declares."""
+def parse_inf(text: str, current_only: bool = False) -> list[tuple[str, str]]:
+    """Returns the (driver name, architecture) pairs a printer .inf declares.
+    With `current_only`, only those that Windows 10 and 11 would use."""
     sections = _sections(text)
     version = dict(_key_value(line) for line in sections.get("version", []))
     is_printer = (version.get("class", "").strip('"').lower() == "printer"
@@ -130,9 +136,15 @@ def parse_inf(text: str) -> list[tuple[str, str]]:
     for line in sections.get("manufacturer", []):
         _key, value = _key_value(line)
         base, *decorations = [part.strip() for part in (value or line).split(",")]
+        # Windows only looks at the section for the newest version it satisfies, even if that is empty.
+        newest = {}
+        for decoration in decorations:
+            arch, version = _target(decoration)
+            if version <= (10, 0):
+                newest[arch] = max(version, newest.get(arch, version))
         for decoration in decorations or [""]:
-            arch = ARCHITECTURES.get(decoration.lower().split(".")[0])
-            if not arch:
+            arch, version = _target(decoration)
+            if not arch or (current_only and version != newest.get(arch, version)):
                 continue
             section = _unquote(expand(base)) + (f".{decoration}" if decoration else "")
             for model_line in sections.get(section.lower(), []):
@@ -141,6 +153,13 @@ def parse_inf(text: str) -> list[tuple[str, str]]:
                 if name and name.isprintable() and not name.startswith("{"):
                     found[(name, arch)] = None
     return list(found)
+
+
+def _target(decoration: str) -> tuple[str | None, tuple[int, int]]:
+    """"NTamd64.10.0...16299" -> ("x64", (10, 0)): the processor type and Windows version"""
+    kind, *version = decoration.lower().split(".")
+    major, minor = [int(n) if n.isdecimal() else 0 for n in [*version, "", ""][:2]]
+    return ARCHITECTURES.get(kind), (major, minor)
 
 
 def _expander(sections: dict[str, list[str]]):
