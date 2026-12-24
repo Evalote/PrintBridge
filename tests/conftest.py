@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.mailer",
-               "app.printer_alerts", "app.printer_status", "app.private_files", "app.rate_limit", "app.settings", "app.updates", "app.main"]
+               "app.printer_alerts", "app.printer_search", "app.printer_status", "app.private_files", "app.rate_limit", "app.settings", "app.updates", "app.main"]
 
 
 def _fresh_app(tmp_path, monkeypatch, env=None):

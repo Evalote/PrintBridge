@@ -46,7 +46,9 @@
     <div class="card setup-step" id="setup-printer" data-state="next">
       {{ step_header(2, "Add a printer") }}
       <div class="step-body">
-        <p class="hint first">Enter the printer's network address. It is usually listed in the printer's network settings menu or on its configuration page. USB printers are not supported.</p>
+        <p class="hint first">Search the network for printers and select the ones to add. The search does not print anything.</p>
+        <button type="button" class="secondary" onclick="goFindPrinters()">{{ ui.icon("search") }} Find printers</button>
+        <p class="hint" style="margin-bottom: 14px">Or enter the printer's network address. It is usually listed in the printer's network settings menu or on its configuration page. USB printers are not supported.</p>
         <form class="form" onsubmit="addFirstPrinter(event)">
           <div class="form-pair">
             <label class="field">Printer name<input id="setup-name" placeholder="e.g. Office LaserJet" required></label>

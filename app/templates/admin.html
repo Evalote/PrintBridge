@@ -134,12 +134,13 @@
       <section class="page-section" id="page-printers">
         <div class="page-header">
           <div><h1>Printers</h1><p class="sub">Each printer has a permanent quick code that computers use to install it</p></div>
+          {% if user_role == 'admin' %}<button class="secondary" onclick="goFindPrinters()">{{ ui.icon("search") }} Find printers</button>{% endif %}
         </div>
 
         <div class="card empty-state" id="printers-empty-state" hidden>
           {{ ui.icon("printer") }}
           <h3>No printers yet</h3>
-          <p class="sub">{% if user_role == 'admin' %}Add your first printer below to get a quick code and start connecting computers.{% else %}Ask an admin to add one.{% endif %}</p>
+          <p class="sub">{% if user_role == 'admin' %}Search your network below, or add a printer yourself if you know its address.{% else %}Ask an admin to add one.{% endif %}</p>
         </div>
 
         <div class="card flush" id="printers-table-card">
@@ -160,8 +161,27 @@
           </div>
         </div>
         {% if user_role == 'admin' %}
+        <div class="card flush" id="find-printers">
+          <div class="card-header"><h3>{{ ui.icon("search") }} Find printers on your network</h3></div>
+          <form class="find-form" onsubmit="findPrinters(event)">
+            <label class="field">Network to search<input id="find-networks" class="mono" maxlength="500" placeholder="e.g. 192.168.1.0/24" autocomplete="off" spellcheck="false" oninput="this.edited = true" required></label>
+            <button type="submit" id="find-button">{{ ui.icon("search") }} <span>Search</span></button>
+          </form>
+          <p class="hint"><code>192.168.1.0/24</code> means every address that starts with 192.168.1. If your printers' addresses start differently, change it. The search takes up to half a minute and prints nothing.</p>
+          <p class="find-message error" id="find-error" role="alert" hidden></p>
+          <p class="find-message" id="find-summary" role="status" hidden></p>
+          <form id="find-results" onsubmit="addFoundPrinters(event)" hidden>
+            <div class="table-wrap">
+            <table id="found-table">
+              <thead><tr><th><input type="checkbox" id="find-all" onchange="selectAllFound(this.checked)" aria-label="Select all"></th><th>Name</th><th>Location</th><th>Type</th><th>Found</th></tr></thead>
+              <tbody onchange="showFoundCount()"></tbody>
+            </table>
+            </div>
+            <div class="find-footer"><button type="submit" id="find-add">{{ ui.icon("plus") }} <span>Add printers</span></button>{% if setup_guide %}<a class="button secondary" id="find-continue" href="#setup" hidden>Continue the setup guide</a>{% endif %}</div>
+          </form>
+        </div>
         <div class="card">
-          <div class="card-header"><h3>{{ ui.icon("plus") }} Add a printer</h3></div>
+          <div class="card-header"><h3>{{ ui.icon("plus") }} Add a printer yourself</h3></div>
           <form class="form-row" onsubmit="addPrinter(event)">
             <label class="field">Printer name<input id="p-name" placeholder="e.g. Office LaserJet" required></label>
             <label class="field">Location<input id="p-location" placeholder="e.g. Floor 2, Room 204"></label>
@@ -1164,6 +1184,144 @@ async function addPrinter(e) {
   refreshAll();
 }
 
+// ---------- Find printers ----------
+// Everything in here but the address comes from devices on the network, so it
+// is escaped, and handlers read it from this list or from the fields.
+let foundPrinters = [];
+
+function goFindPrinters() {
+  showPage('printers');
+  setTimeout(() => {
+    document.getElementById('find-printers').scrollIntoView({ block: 'nearest' });
+    document.getElementById('find-networks').focus();
+  }, 50);
+}
+
+async function suggestNetworks() {
+  const field = document.getElementById('find-networks');
+  try {
+    const { networks } = await getJson('/api/printers/search');
+    if (!field.edited) field.value = networks;
+  } catch { /* It only saves some typing. */ }
+}
+
+async function findPrinters(e) {
+  e.preventDefault();
+  const button = document.getElementById('find-button'), label = button.querySelector('span');
+  button.disabled = true;
+  label.textContent = 'Searching…';
+  show('find-error', false);
+  show('find-summary', false);
+  show('find-results', false);
+  try {
+    const res = await fetch('/api/printers/search', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({networks: fieldValue('find-networks')})
+    });
+    const answer = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof answer.detail === 'string' ? answer.detail : `The search failed. The server answered ${res.status}.`);
+    foundPrinters = answer.printers;
+    showFoundPrinters(answer);
+  } catch (error) {
+    setText('find-error', error instanceof TypeError ? 'The server could not be reached. Try again.' : error.message);
+    show('find-error', true);
+  }
+  button.disabled = false;
+  label.textContent = 'Search';
+}
+
+function showFoundPrinters({ searched, unreachable }) {
+  const count = foundPrinters.length, isNew = foundPrinters.filter(p => !p.added_as).length;
+  const word = foundPrinters.every(p => p.identified || p.added_as) ? 'printer' : 'possible printer';
+  setText('find-summary', unreachable ? "The server isn't connected to this network, so it can't search it."
+    : !count ? `No printers answered at ${searched === 1 ? 'this address' : `these ${searched.toLocaleString()} addresses`}. Check that they are switched on and that the network is right. A firewall can also hide them; then add them yourself below.`
+    : `Found ${plural(count, word)}${isNew === count ? '' : isNew ? `, ${isNew.toLocaleString()} of them new` : ', all of them already added'}.${isNew ? ' Select the ones to add. You can change their names first.' : ''}`);
+  show('find-summary', true);
+  show('find-results', count > 0);
+  document.querySelector('#found-table tbody').innerHTML = foundPrinters.map(foundRowHtml).join('');
+  showFoundCount();
+}
+
+function foundRowHtml(p, i) {
+  const address = `<span class="tag mono">${escapeHtml(p.address)}</span>`;
+  const model = p.model ? `<div class="note">${escapeHtml(p.model)}</div>` : '';
+  if (p.added_as) return `
+    <tr data-index="${i}">
+      <td></td>
+      <td><strong>${escapeHtml(p.added_as)}</strong></td>
+      <td colspan="2"><span class="badge online">${icon('check')} ${p.just_added ? 'Added' : 'Already added'}</span></td>
+      <td>${address}${model}</td>
+    </tr>`;
+  const warnings = [
+    p.identified ? '' : "It didn't say what it is. Some other programs use the same port, so check the address before you add it.",
+    p.raw_port_open ? '' : "Port 9100 is closed on this printer. Windows computers can't print to it until it's turned on in the printer's network settings.",
+    p.error ? `Couldn't add it: ${p.error}` : '',
+  ].filter(Boolean).map(text => `<div class="note warn">${icon('alert-triangle')} ${escapeHtml(text)}</div>`).join('');
+  const label = field => escapeAttr(`${field} for ${p.address}`);
+  return `
+    <tr data-index="${i}">
+      <td><input type="checkbox" data-field="selected" ${p.selected ?? p.identified ? 'checked' : ''} aria-label="${label('Add printer')}"></td>
+      <td><input data-field="name" value="${escapeAttr(p.name)}" maxlength="200" aria-label="${label('Name')}"></td>
+      <td><input data-field="location" value="${escapeAttr(p.location)}" maxlength="200" placeholder="Optional" aria-label="${label('Location')}"></td>
+      <td><select data-field="kind" aria-label="${label('Type')}">${kindOptionsHtml(p.kind)}</select></td>
+      <td>${address}${model}${warnings}</td>
+    </tr>`;
+}
+
+const foundCheckboxes = () => [...document.querySelectorAll('#found-table [data-field=selected]')];
+
+function selectAllFound(selected) {
+  foundCheckboxes().forEach(box => { box.checked = selected; });
+  showFoundCount();
+}
+
+function showFoundCount() {
+  const boxes = foundCheckboxes(), count = boxes.filter(box => box.checked).length;
+  const all = document.getElementById('find-all'), button = document.getElementById('find-add');
+  all.checked = count > 0 && count === boxes.length;
+  all.indeterminate = count > 0 && count < boxes.length;
+  all.hidden = button.hidden = !boxes.length;
+  button.disabled = !count;
+  button.querySelector('span').textContent = count ? `Add ${plural(count, 'printer')}` : 'Add printers';
+}
+
+async function addFoundPrinters(e) {
+  e.preventDefault();
+  // Redrawing the table loses what was typed, so keep that first.
+  document.querySelectorAll('#found-table tbody tr').forEach(row => {
+    const p = foundPrinters[row.dataset.index];
+    row.querySelectorAll('[data-field]').forEach(field => {
+      p[field.dataset.field] = field.type === 'checkbox' ? field.checked : field.value.trim();
+    });
+  });
+  const button = document.getElementById('find-add'), results = document.getElementById('find-results');
+  results.inert = true;
+  button.querySelector('span').textContent = 'Adding…';
+  let failed = 0;
+  for (const p of foundPrinters.filter(p => p.selected && !p.added_as)) {
+    p.error = '';
+    try {
+      const res = await fetch('/api/printers', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: p.name, location: p.location, printer_uri: p.printer_uri, kind: p.kind})
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `The server answered ${res.status}.`);
+      p.added_as = p.name;
+      p.just_added = true;
+    } catch (error) {
+      p.error = error instanceof TypeError ? 'The server could not be reached.' : error.message;
+      failed++;
+    }
+  }
+  results.inert = false;
+  document.querySelector('#found-table tbody').innerHTML = foundPrinters.map(foundRowHtml).join('');
+  showFoundCount();
+  const added = foundPrinters.filter(p => p.just_added).length;
+  const guide = document.getElementById('find-continue');
+  if (guide) guide.hidden = !added;
+  setText('find-summary', `${added ? `Added ${plural(added, 'printer')}. The quick codes are in the list of printers above.` : ''}${failed ? ` ${plural(failed, 'printer')} couldn't be added. The reason is next to each one.` : ''}`);
+  refreshAll();
+}
+
 function chooseFiles(files) {
   chosenFiles = files;
   const folder = files.length > 1 ? files[0].path.split('/')[0] : '';
@@ -1362,6 +1520,7 @@ for (const [event, over] of [['dragover', true], ['dragleave', false], ['drop', 
 dropzone?.addEventListener('dragover', e => e.preventDefault());  // tells the browser that dropping is allowed
 dropzone?.addEventListener('drop', dropFiles);
 document.querySelectorAll('#p-kind, #setup-kind').forEach(el => { el.innerHTML = kindOptionsHtml('office'); });
+if (IS_ADMIN) suggestNetworks();
 showThemeButton();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showThemeButton);
 if (location.hash) showPage(location.hash.slice(1));

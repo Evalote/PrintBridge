@@ -274,6 +274,15 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
 .login-card .organization + .brand { font-size: 15px; flex-direction: row; justify-content: center; gap: 7px; }
 .login-card .organization + .brand img { width: 26px; }
 
+/* ---------- Find printers ---------- */
+.find-form { display: flex; gap: 14px; align-items: end; padding: 0 18px 10px; }
+.find-form .field { flex: 0 1 380px; }
+.card.flush > .find-message { margin: 0; padding: 0 18px 14px; font-size: 13px; }
+.find-footer { display: flex; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--border); }
+#found-table td:first-child, #found-table th:first-child { width: 48px; }
+#found-table input[type=checkbox] { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+#found-table input:not([type=checkbox]) { width: 100%; min-width: 130px; }
+
 .dropzone {
   display: grid; justify-items: center; gap: 3px; text-align: center; position: relative;
   padding: 22px 14px; border: 1.5px dashed var(--chart); border-radius: 10px;

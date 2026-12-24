@@ -53,9 +53,15 @@ unit pb-raw-printer "virtual raw printer" \
   "/usr/bin/socat -u TCP-LISTEN:9100,reuseaddr,fork EXEC:/usr/local/bin/pb-save-raw-job"
 unit pb-output "printed files in the browser" \
   "/usr/bin/python3 -m http.server 8088 --directory $OUT"
+# "Find printers" looks for IPP printers on the usual port, 631. CUPS has that
+# port only on 127.0.0.1, so it is free on the VM's own address. The + lets this
+# one command use a port below 1024.
+IP=$(ip -4 route get 1.1.1.1 | grep -oP 'src \K[0-9.]+')
+unit pb-ipp-usual-port "virtual IPP printer on port 631" \
+  "+/usr/bin/socat TCP-LISTEN:631,bind=$IP,reuseaddr,fork TCP:127.0.0.1:8631"
 systemctl daemon-reload
-systemctl enable pb-ipp-printer pb-raw-printer pb-output
-systemctl restart pb-ipp-printer pb-raw-printer pb-output
+systemctl enable pb-ipp-printer pb-raw-printer pb-output pb-ipp-usual-port
+systemctl restart pb-ipp-printer pb-raw-printer pb-output pb-ipp-usual-port
 
 # ---------- PrintBridge ----------
 cat > /usr/local/bin/pb-update <<SCRIPT
@@ -78,7 +84,6 @@ for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8000/ && break; sl
 curl -fsS -o /dev/null http://127.0.0.1:8000/
 
 # Add the virtual printers once. This works only while no login exists yet.
-IP=$(ip -4 route get 1.1.1.1 | grep -oP 'src \K[0-9.]+')
 if PRINTERS=$(curl -fs http://127.0.0.1:8000/api/printers); then
   add_printer() {
     grep -qF "\"$1\"" <<<"$PRINTERS" || curl -fsS -o /dev/null http://127.0.0.1:8000/api/printers \
