@@ -3,7 +3,7 @@
 2. **More status**: what a printer reports about itself (paper, toner); when each computer was last seen.
 3. **Windows E2E on CI**: `windows-driver.yml` installs and prints through a vendor driver and reads the job back from the print log. Still to add: a normal Windows 11 PC.
 4. **OEM driver install**: works on Windows, needs a try with a real vendor package and printer. Mac and Linux are designed, not built. See `docs/VENDOR_DRIVERS.md`.
-5. Hardening: CSRF for cookie-auth mutations; HTTPS/reverse-proxy guide.
+5. Hardening: CSRF for cookie-auth mutations; requesting public HTTPS certificates (Let's Encrypt).
 6. Background job reports on Linux and Mac (the Windows app has them) and .deb/.rpm packages (see `docs/RELEASING.md`); a code-signing certificate for Windows; browser extension.
 7. Open-source readiness: issue templates, private vulnerability reporting, move `@app.on_event` → lifespan, `.dict()` → `.model_dump()`, Alembic if schema outgrows `_add_missing_columns`.
 

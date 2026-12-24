@@ -100,6 +100,40 @@
         </div>
       </div>
 
+      <div class="card" id="https-card">
+        <div class="card-header"><h3>{{ ui.icon("shield-check") }} Secure connection (HTTPS)</h3>
+          <span class="badge" id="https-badge"><span class="dot"></span><span></span></span></div>
+        <p class="hint first">Encrypts passwords and other data between computers and this server.</p>
+        {% if not s.https.available %}
+        <p class="note-box">HTTPS is unavailable because of how this server was started. Start it with <code>python -m app.serve</code> to use it.</p>
+        {% elif s.https.set_by_environment %}
+        <p class="note-box">The certificate is managed on the server with the <code>PRINTBRIDGE_HTTPS_CERTIFICATE</code> environment variable.</p>
+        {% endif %}
+        <div id="https-on" hidden>
+          <p>The PrintBridge app and command line client switch to HTTPS automatically once they are up to date. Existing http:// addresses continue to work.</p>
+          <strong>Use HTTPS in browsers</strong>
+          <ol class="steps">
+            <li id="https-install">Install the certificate on each computer that opens this console. Until then, browsers show a security warning.
+              <div class="row"><a class="button secondary" href="/certificate.crt" download>{{ ui.icon("download") }} Download certificate</a>
+                <a href="https://github.com/Evalote/PrintBridge/blob/main/docs/HTTPS.md#install-the-certificate" target="_blank" rel="noopener">Instructions</a></div></li>
+            <li><span id="https-open">Open the console at <a id="https-link"></a> and sign in there.</span>
+              <span id="https-opened" hidden>This console is open through HTTPS.</span></li>
+            <li><form onsubmit="saveHttpsRequired(event)">
+              <label class="check"><input type="checkbox" name="required"{{ ' checked' if s.https.required }}> Always use HTTPS in browsers</label>
+              <p class="hint first" id="https-first">Available when the console is open through HTTPS.</p>
+              {{ save_row() }}</form></li>
+          </ol>
+        </div>
+        {% if s.https.available and not s.https.set_by_environment %}
+        <form class="form" id="https-form" onsubmit="saveHttps(event)">
+          <label class="field">Addresses of this server (separated by commas)<input name="addresses" value="{{ s.https.addresses | join(', ') }}" placeholder="192.168.1.10, print.example.com" autocapitalize="none" spellcheck="false" required></label>
+          <p class="hint first">Every name and IP address that people enter to open this console.</p>
+          <div class="row"><button type="submit" id="https-button">Turn on HTTPS</button><span class="result" role="status" hidden></span></div>
+        </form>
+        <details id="https-fingerprint" hidden><summary>Certificate fingerprint (SHA-256)</summary><code></code></details>
+        {% endif %}
+      </div>
+
       <div class="card">
         <div class="card-header"><h3>{{ ui.icon("key") }} Sign-in and security</h3></div>
         <form class="form" onsubmit="saveSettings(event)">
