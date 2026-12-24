@@ -16,7 +16,6 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import AliasChoices, BaseModel, Field
-from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from . import addons
@@ -24,6 +23,7 @@ from . import database as db
 from . import driver_inspect
 from . import driver_package
 from . import driver_upload
+from . import https
 from . import printer_search
 from . import printer_status
 from . import auth
@@ -41,7 +41,8 @@ app = FastAPI(title="PrintBridge (prototype)", version=__version__)
 session_secret = private_files.session_key(db.DATA_DIR / "session_key")
 # How long people stay signed in is a setting, checked in auth.get_session_user.
 # The cookie only has to last longer than that: 400 days is the most browsers allow.
-app.add_middleware(SessionMiddleware, secret_key=session_secret, max_age=400 * 24 * 3600)
+app.add_middleware(https.Sessions, secret_key=session_secret, max_age=400 * 24 * 3600)
+app.add_middleware(https.AlwaysHttps)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
@@ -320,6 +321,16 @@ class MailSettings(BaseModel):
     username: str = Field("", max_length=320)
     password: str = Field("", max_length=1000)
     sender: str = Field("", max_length=320)
+
+
+class HttpsSettings(BaseModel):
+    addresses: str = Field(max_length=5000)  # separated by commas or spaces
+    # Make a new certificate if the one that computers trust can't cover these.
+    replace: bool = False
+
+
+class HttpsRequired(BaseModel):
+    required: bool
 
 
 class RoleUpdate(BaseModel):
@@ -1052,6 +1063,9 @@ def client_info():
         "login_required": auth.any_auth_configured(),
         "providers": auth.configured_providers(),
         "password_reset": mailer.can_send_links(),
+        # Programs that reached us without encryption switch to it when they can.
+        "https": https.is_on(),
+        "certificate": https.client_certificate(),
     }
 
 
@@ -1157,7 +1171,8 @@ def current_settings() -> dict:
     return {**settings.load(), "mail": mailer.public_config(),
             "public_url_from_environment": bool(os.environ.get("PRINTBRIDGE_PUBLIC_URL", "").strip()),
             "public_url": mailer.public_url() or "",
-            "automatic_checks": status_checker.interval > 0}
+            "automatic_checks": status_checker.interval > 0,
+            "https": https.status()}
 
 
 @app.get("/api/settings")
@@ -1232,6 +1247,49 @@ def upload_logo(file: UploadFile = File(...), _user: dict = Depends(require_sett
 def remove_logo(_user: dict = Depends(require_settings_admin)):
     settings.save_logo(None)
     return current_settings()
+
+
+@app.put("/api/settings/https")
+def turn_on_https(payload: HttpsSettings, _user: dict = Depends(require_settings_admin)):
+    """There is no way to turn it off, because programs that use HTTPS would lose
+    this server. Nobody is made to use it either: see require_https."""
+    if not https.available:
+        raise HTTPException(status_code=409, detail="This server was started in a way that doesn't support HTTPS. "
+                                                    "Start it with: python -m app.serve")
+    if https.set_by_environment():
+        raise HTTPException(status_code=409, detail="The certificate is managed on the server with environment variables")
+    try:
+        https.turn_on(https.clean_addresses(payload.addresses), payload.replace)
+    except https.NeedsNewCertificate as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return current_settings()
+
+
+@app.put("/api/settings/https/required")
+def require_https(payload: HttpsRequired, request: Request, _user: dict = Depends(require_settings_admin)):
+    """Whether browsers are sent on to HTTPS. Only from a page that was itself
+    opened that way, which proves that it works on this network."""
+    if payload.required and (request.url.scheme != "https" or not https.is_on()):
+        raise HTTPException(status_code=409, detail="Open the console through its https:// address first, to make sure that it works.")
+    port = (request.url.port or 443) if payload.required else None
+    changes = {"https_port": port}
+    address = urlsplit(settings.get("public_url"))
+    if port and address.scheme == "http" and address.hostname == request.url.hostname:
+        changes["public_url"] = f"https://{request.url.netloc}"  # links in emails
+    settings.save(changes)
+    return current_settings()
+
+
+@app.get("/certificate.crt")
+def download_certificate():
+    """Public: computers need it before they can use HTTPS, and it holds no secret."""
+    certificate = https.client_certificate()
+    if not certificate:
+        raise HTTPException(status_code=404, detail="This server has no certificate of its own")
+    return Response(certificate, media_type="application/x-x509-ca-cert", headers={
+        "Content-Disposition": 'attachment; filename="printbridge.crt"', "Cache-Control": "no-store"})
 
 
 @app.get("/branding/logo.png")

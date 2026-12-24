@@ -81,7 +81,7 @@ def _update_queues(server: str, key: str, queues: dict):
     server keeps its old name on this computer, so known names are kept."""
     request = urllib.request.Request(f"{server}/api/agent/printers")
     request.add_unredirected_header("Authorization", f"Bearer {key}")
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with agent.open_url(request, server, timeout=10) as response:
         printers = {p["id"]: agent.sanitize_queue_name(p["name"]) for p in json.loads(response.read())}
     for queue in [q for q, printer_id in queues.items() if printer_id not in printers]:
         del queues[queue]
@@ -111,10 +111,18 @@ def _report(server: str, key: str, mine: dict, events: list[dict]) -> bool:
 
 def report_new_jobs() -> bool:
     """One round, for every server this computer has a key for."""
-    keys = agent.read_keys()
-    if not keys:
+    if not agent.read_keys():
         return True
+    trusted = True
+    for server in agent.read_keys():
+        try:
+            agent.secure_server(server)  # switches to HTTPS once the server offers it
+        except agent.UntrustedCertificate as e:
+            print(f"  {server}: {e}")
+            trusted = False
+    keys = agent.read_keys()
     now, before = time.time(), _load_progress()
+    before = {**{agent.https_address(server): p for server, p in before.items()}, **before}
     progress = {}
     for server in keys:
         mine = before.get(server) or {"since": now - FIRST_LOOK_BACK, "queues": {}}
@@ -123,7 +131,7 @@ def report_new_jobs() -> bool:
     oldest = min(p["since"] for p in progress.values())
     events = sorted(agent.windows_print_events(int(now - oldest) + 60), key=lambda e: e["TimeCreated"])
     try:
-        return all([_report(server, key, progress[server], events) for server, key in keys.items()])
+        return all([_report(server, key, progress[server], events) for server, key in keys.items()]) and trusted
     finally:
         agent.write_private_json(progress_file(), progress)
 

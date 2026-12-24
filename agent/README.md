@@ -109,6 +109,8 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
 - `--device-name` — optional; defaults to this machine's hostname
 - `--trust-publisher NAME` — optional, Windows only; approve this driver
   publisher without being asked, for example `"Brother Industries, Ltd."`
+- `--trust-certificate FINGERPRINT` — optional; use a server that made its own HTTPS
+  certificate without being asked (see [`HTTPS.md`](../docs/HTTPS.md))
 - `--watch-jobs` — optional; keep running after installation and report
   completed print jobs to the server, until you press Ctrl+C
 - `--interval` — optional; seconds between job checks (default 30)
@@ -158,7 +160,7 @@ The key is saved where only you or an administrator can read it:
 If the server says the key is no longer valid, run the agent again with a quick
 code. Computers paired before keys existed need to do this once, with this
 version of the agent. Over plain `http://`, someone watching the network can
-copy the key, so use HTTPS where you can.
+copy the key. The agent switches to HTTPS by itself once an admin [turns it on](../docs/HTTPS.md).
 
 ## Known limitations (by design, for this stage)
 

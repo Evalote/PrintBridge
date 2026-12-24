@@ -99,7 +99,8 @@ def test_client_info_is_public_and_says_little(secured):
     from fastapi.testclient import TestClient
     admin, _ = secured
     anyone = TestClient(admin.main.app)
-    assert set(anyone.get("/api/client/info").json()) == {"app", "version", "login_required", "providers", "password_reset"}
+    assert set(anyone.get("/api/client/info").json()) == {"app", "version", "login_required", "providers", "password_reset",
+                                                             "https", "certificate"}
     assert anyone.get("/api/client/me").status_code == 401
 
 
@@ -356,3 +357,22 @@ def test_unreachable_server_can_be_retried_or_changed(open_app):
     view = _view(app, "Connecting")
     _until(app, lambda: "can't be reached" in view.error.cget("text"))
     assert view.button.cget("state") == "normal"
+
+
+def test_certificate_is_shown_before_it_is_trusted(client, live_url, printer, open_app):
+    client.post("/auth/login/local", json={"username": EMAIL, "password": PASSWORD})
+    client.put("/api/settings/https", json={"addresses": "print.lan"})
+    address = live_url.replace("http", "https")
+    app = open_app()
+    app.view.address.insert(0, address)
+    app.view.connect()
+    _until(app, lambda: _view(app, "TrustServer"))
+    shown = "".join(_texts(app.view)).replace(" ", "").replace("\n", "")
+    fingerprint = client.get("/api/settings").json()["https"]["fingerprint"].replace(":", "")
+    assert fingerprint in shown and address in shown
+    assert "server" not in desktop.load_settings()
+    app.view.button.invoke()
+    _until(app, lambda: _view(app, "SignIn"))
+    assert desktop.load_settings()["server"] == address
+    _sign_in(app)
+    _until(app, lambda: _view(app, "Printers"))

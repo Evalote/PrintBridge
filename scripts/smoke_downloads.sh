@@ -42,6 +42,16 @@ start_server
 curl -fsS "$BASE/api/devices" | grep -q smoke-box || fail "the server lost its data after a restart"
 echo "OK: the data is still there after a restart"
 
+post() { curl -fsS -b "$DATA/cookies" -c "$DATA/cookies" -X "$1" "$BASE$2" -H 'content-type: application/json' -d "$3" -o /dev/null; }
+post POST /api/users '{"username":"admin","password":"smoke-test-1"}'
+post POST /auth/login/local '{"username":"admin","password":"smoke-test-1"}'
+post PUT /api/settings/https '{"addresses":"192.168.1.10"}' || fail "HTTPS can't be turned on"
+curl -fsS "$BASE/certificate.crt" -o "$DATA/ca.crt"
+curl -fsS --cacert "$DATA/ca.crt" "${BASE/http:/https:}/login" -o /dev/null || fail "HTTPS doesn't work"
+"$AGENT" --server "$BASE" --code "$CODE" --device-name smoke-box 2>&1 | tee "$DATA/agent.log" || fail "the agent failed"
+grep -q "connection is encrypted" "$DATA/agent.log" || fail "the agent didn't switch to HTTPS"
+echo "OK: the agent switched to HTTPS"
+
 # Any answer will do. This only checks that HTTPS certificates are found.
 "$AGENT" --server https://example.com --code AAAAAA >"$DATA/https.log" 2>&1 || true
 ! grep -qi certificate "$DATA/https.log" || fail "HTTPS certificates are not trusted"
