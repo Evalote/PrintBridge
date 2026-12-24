@@ -36,6 +36,8 @@ DEFAULTS = {
     "date_format": "ymd",
     "update_check": True,
     "logo_version": "",
+    # Browsers are sent on to HTTPS on this port. None: they may use either. See https.py.
+    "https_port": None,
     # Whether admins see the setup guide. A new server starts with it: see start_setup_guide.
     "setup_guide": False,
 }

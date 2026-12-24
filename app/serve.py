@@ -74,7 +74,7 @@ def main():
     double_clicked = owns_console()
     try:
         import uvicorn
-        from . import database
+        from . import database, https
         from .main import app
 
         print(f"PrintBridge server {__version__}")
@@ -85,7 +85,10 @@ def main():
             opener = threading.Timer(2, webbrowser.open, [f"http://127.0.0.1:{args.port}/"])
             opener.daemon = True
             opener.start()
-        uvicorn.run(app, host=args.host, port=args.port, forwarded_allow_ips=args.forwarded_allow_ips)
+        https.available = True
+        if https.set_by_environment() and not https.is_on():
+            sys.exit("PRINTBRIDGE_HTTPS_CERTIFICATE is set, but that certificate can't be used. The reason is above.")
+        uvicorn.run(app, host=args.host, port=args.port, forwarded_allow_ips=args.forwarded_allow_ips, http=https.Listener)
     finally:
         if double_clicked:
             input("\nThe server has stopped. Press Enter to close this window.")

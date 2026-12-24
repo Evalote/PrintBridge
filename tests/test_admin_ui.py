@@ -39,7 +39,7 @@ def browser_page():
     with sync_api.sync_playwright() as p:
         try:
             browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"),
-                                        args=["--host-resolver-rules=MAP print.test 127.0.0.1"])
+                                        args=["--host-resolver-rules=MAP print.test 127.0.0.1", "--no-proxy-server"])
         except sync_api.Error as e:
             pytest.skip(f"Chromium not available: {e}")
         page = browser.new_page()
@@ -500,3 +500,49 @@ def test_the_server_address_starts_as_the_one_in_use(client, live_url, browser_p
     page.reload()
     page.wait_for_selector("#page-settings")
     assert field.input_value() == client.main.mailer.public_url() == "https://printers.example.com"
+
+
+def test_turning_on_https(client, live_url, browser_page):
+    """From the button to a console that always opens with HTTPS."""
+    client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
+    address = live_url.replace("127.0.0.1", "print.test")
+    # Like a browser where someone went on past the warning.
+    page = browser_page.context.browser.new_context(ignore_https_errors=True).new_page()
+
+    def sign_in():
+        page.fill("#login-username", "admin@example.com")
+        page.fill("#login-password", "adminpass1")
+        page.click("button[type=submit]")
+        page.wait_for_url("**/")
+        page.click('[data-page="settings"]')
+
+    page.goto(f"{address}/login")
+    sign_in()
+    card = page.locator("#https-card")
+    assert card.locator("[name=addresses]").input_value() == "print.test"
+    card.locator("#https-button").click()
+    card.locator("#https-link").wait_for()
+    assert card.locator("#https-badge").inner_text() == "On"
+    assert card.locator("[name=required]").is_disabled()
+    with page.expect_download() as download:
+        card.locator("text=Download certificate").click()
+    assert "BEGIN CERTIFICATE" in Path(download.value.path()).read_text()
+
+    questions = []
+    page.once("dialog", lambda d: (questions.append(d.message), d.accept()))
+    card.locator("[name=addresses]").fill("print.test, print.example.com")
+    card.locator("#https-button").click()
+    card.locator("#https-form .result.success").wait_for()
+    assert "trust that one again" in questions[0]
+
+    card.locator("#https-link").click()
+    page.wait_for_url("https://print.test:*/login")
+    sign_in()
+    card.locator("[name=required]").check()
+    card.locator("#https-on form button").click()
+    card.locator("#https-on .result.success").wait_for()
+    assert page.locator("#public-url").input_value() == address.replace("http", "https")
+
+    page.goto(address)
+    assert page.url == address.replace("http", "https") + "/"
+    page.context.close()

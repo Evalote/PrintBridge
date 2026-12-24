@@ -13,7 +13,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.mailer",
+APP_MODULES = ["app.addons", "app.database", "app.auth", "app.driver_inspect", "app.driver_package", "app.https", "app.mailer",
                "app.printer_alerts", "app.printer_search", "app.printer_status", "app.private_files", "app.rate_limit", "app.settings", "app.updates", "app.main"]
 
 
@@ -22,7 +22,7 @@ def _fresh_app(tmp_path, monkeypatch, env=None):
     for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MICROSOFT_CLIENT_ID",
                 "MICROSOFT_CLIENT_SECRET", "PRINTBRIDGE_ADDONS"):
         monkeypatch.delenv(key, raising=False)
-    for key in [k for k in os.environ if k.startswith(("PRINTBRIDGE_SMTP_", "PRINTBRIDGE_PUBLIC_URL"))]:
+    for key in [k for k in os.environ if k.startswith(("PRINTBRIDGE_SMTP_", "PRINTBRIDGE_HTTPS_", "PRINTBRIDGE_PUBLIC_URL"))]:
         monkeypatch.delenv(key)
     # Tests must not contact the made-up printer addresses they use.
     monkeypatch.setenv("PRINTBRIDGE_CHECK_SECONDS", "0")
@@ -96,7 +96,9 @@ def live_url(client):
     import uvicorn
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(client.main.app, log_level="warning"))
+    https = client.main.https
+    https.available = True  # as in app/serve.py
+    server = uvicorn.Server(uvicorn.Config(client.main.app, log_level="warning", http=https.Listener))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     deadline = time.time() + 10

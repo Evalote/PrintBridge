@@ -24,7 +24,7 @@ import printbridge_agent as agent
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--add-printer"]:
     # The administrator copy shows no window, so don't load any of that.
-    client.run_as_helper(*sys.argv[2:6])
+    client.run_as_helper(*sys.argv[2:7])
     sys.exit()
 if __name__ == "__main__" and sys.argv[1:2] in (["--report-jobs"], ["--set-up-job-reports"]):
     sys.exit(job_reports.run(sys.argv[1]))
@@ -221,9 +221,14 @@ class Setup(CenteredView):
 
         def work():
             server = client.connect(text)
-            client.save_settings(server=server.address)
+            server.remember()
             return server
         self.app.background(self, work, self.app.connected, self.failed)
+
+    def failed(self, error):
+        if isinstance(error, client.UntrustedServer):
+            return self.app.show(TrustServer, error)
+        super().failed(error)
 
 
 class Connecting(CenteredView):
@@ -239,7 +244,40 @@ class Connecting(CenteredView):
 
     def connect(self):
         self.busy("Connecting...")
-        self.app.background(self, lambda: client.connect(self.address), self.app.connected, self.failed)
+
+        def work():
+            server = client.connect(self.address)
+            server.remember()  # it may offer HTTPS since the last time
+            return server
+        self.app.background(self, work, self.app.connected, self.failed)
+
+    def failed(self, error):
+        if isinstance(error, client.UntrustedServer):
+            return self.app.show(TrustServer, error)
+        super().failed(error)
+
+
+class TrustServer(CenteredView):
+    """The server made its own certificate, so nobody but the admin can say that it's the right one."""
+
+    def __init__(self, app: App, untrusted: client.UntrustedServer):
+        super().__init__(app, "Certificate changed" if untrusted.changed else "Trust this server?", untrusted.address)
+        text = ("This server shows another certificate than before. Continue only if your admin says they replaced it."
+                if untrusted.changed else
+                "This server made its own certificate for the encrypted connection. Check with your admin that this is "
+                "its fingerprint:")
+        label(self.form, text, 13, wraplength=310, justify="left").pack(anchor="w")
+        pairs = untrusted.fingerprint.split(":")
+        label(self.form, "\n".join(" ".join(pairs[i:i + 8]) for i in range(0, 32, 8)), 13,
+              justify="left").pack(pady=(12, 0))
+
+        def trust():
+            self.busy("Connecting...")
+            client.remember_certificate(untrusted.address, untrusted.certificate)
+            app.show(Connecting, untrusted.address)
+        self.submit_button("Trust this server", trust)
+        self.add_error()
+        link_button(self.form, "Use another server", lambda: app.show(Setup, untrusted.address)).pack(pady=(6, 0))
 
 
 class SignIn(CenteredView):
@@ -497,7 +535,8 @@ class AddPrinter(ctk.CTkToplevel):
             printer = client.check_code(code, server.printers())
             waiting = "Windows will ask for permission..." if platform.system() == "Windows" else "Adding it..."
             self.app.later(self, self.progress, f"Found {printer['name']}. {waiting}")
-            return client.add_printer(server.address, code, lambda line: self.app.later(self, self.progress, line))
+            return client.add_printer(server.address, code, lambda line: self.app.later(self, self.progress, line),
+                                      certificate=server.certificate)
         self.app.background(self, work, self.finished, self.failed)
 
     def progress(self, text):

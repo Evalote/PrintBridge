@@ -14,16 +14,19 @@ Usage:
 
 import argparse
 import hashlib
+import http.client
 import os
 import platform
 import re
 import shutil
 import socket as socket_module
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import json
@@ -128,18 +131,184 @@ def write_private_json(path: Path, content: dict):
     os.replace(temp, path)
 
 
+def _write_beside_keys(path: Path, content: dict):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if platform.system() == "Windows":
+        _restrict_windows_folder(path.parent)
+    write_private_json(path, content)
+
+
 def save_key(server: str, key: str):
     """Remember the key for this server. Keys are stored per server address,
     so one server is never sent another server's key."""
-    path = key_file()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if platform.system() == "Windows":
-            _restrict_windows_folder(path.parent)
-        write_private_json(path, {**read_keys(), server.rstrip("/"): key})
+        _write_beside_keys(key_file(), {**read_keys(), server.rstrip("/"): key})
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"  Couldn't save this computer's key to {path}: {e}")
+        print(f"  Couldn't save this computer's key to {key_file()}: {e}")
         print("  Pairing still works, but this computer will be listed as new next time.")
+
+
+# ---------- HTTPS ----------
+#
+# A PrintBridge server can make its own certificate, which no computer trusts
+# from the start. A server that was reached over http:// so far is switched to
+# HTTPS without a question: that can only be safer than before. For an https://
+# address someone has to approve the certificate. From then on the server has to
+# show that same one.
+
+class UntrustedCertificate(Exception):
+    """The server made its own certificate, and nobody approved it here yet."""
+
+    def __init__(self, server: str, certificate: str, changed: bool):
+        super().__init__("This server's certificate has changed" if changed
+                         else "This server uses a certificate it made itself")
+        self.server, self.certificate, self.changed = server, certificate, changed
+        self.fingerprint = fingerprint(certificate)
+
+
+def fingerprint(certificate: str) -> str:
+    """The same as in the console, under System settings."""
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificate)).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
+def same_fingerprint(one: str, other: str) -> bool:
+    return re.sub(r"[^0-9A-F]", "", one.upper()) == re.sub(r"[^0-9A-F]", "", other.upper())
+
+
+def https_address(server: str) -> str:
+    """A server answers HTTPS on the port it uses for HTTP, so 80 has to be written out."""
+    parts = urllib.parse.urlsplit(server.rstrip("/"))
+    if parts.scheme != "http":
+        return server.rstrip("/")
+    return f"https://{parts.netloc if parts.port else parts.netloc.rstrip(':') + ':80'}{parts.path}"
+
+
+def tls_context(certificate: str | None = None) -> ssl.SSLContext:
+    """Trusts only the given certificate, or without one what this computer trusts."""
+    if not certificate:
+        return ssl.create_default_context()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # It belongs to this one server, so it may be reached by any name or address.
+    context.check_hostname = False
+    context.load_verify_locations(cadata=certificate)
+    return context
+
+
+def certificates_file() -> Path:
+    return key_file().with_name("certificates.json")
+
+
+_certificates: dict = {}  # approved while this program runs, also if they can't be saved
+
+
+def load_certificate(server: str) -> str | None:
+    """The certificate approved for this server, if it made its own."""
+    server = server.rstrip("/")
+    if server in _certificates:
+        return _certificates[server]
+    try:
+        return json.loads(certificates_file().read_text(encoding="utf-8")).get(server)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def save_certificate(server: str, certificate: str | None):
+    server = server.rstrip("/")
+    if load_certificate(server) == certificate:
+        return
+    _certificates[server] = certificate
+    try:
+        saved = json.loads(certificates_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    try:
+        _write_beside_keys(certificates_file(), {**(saved if isinstance(saved, dict) else {}), server: certificate})
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  Couldn't save the server's certificate to {certificates_file()}: {e}")
+
+
+def open_url(request: urllib.request.Request, server: str, timeout: float):
+    context = tls_context(load_certificate(server)) if server.lower().startswith("https://") else None
+    return urllib.request.urlopen(request, timeout=timeout, context=context)
+
+
+def server_info(server: str, context: ssl.SSLContext | None = None, timeout: float = 5) -> tuple[dict, str]:
+    """What a PrintBridge server says about itself, and the address it finally came
+    from. Raises OSError, HTTPException or ValueError."""
+    path = "/api/client/info"
+    with urllib.request.urlopen(server.rstrip("/") + path, timeout=timeout, context=context) as response:
+        info, final = json.loads(response.read()), response.geturl()
+    if not isinstance(info, dict) or info.get("app") != "PrintBridge":
+        raise ValueError("not a PrintBridge server")
+    return info, final.removesuffix(path) if final.endswith(path) else server.rstrip("/")
+
+
+def _wrong_certificate(error: OSError) -> bool:
+    return isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError)
+
+
+def find_server(server: str, saved: str | None) -> tuple[str, str | None, dict]:
+    """The address to use, its certificate if it needs one, and what the server
+    says about itself. Prefers HTTPS. `saved` is the certificate approved before.
+    Raises UntrustedCertificate or what server_info raises."""
+    server = server.rstrip("/")
+    if not server.lower().startswith("https://"):
+        info, server = server_info(server)  # a proxy may have sent us on to https://
+        if not info.get("https") or server.startswith("https://"):
+            return server, None, info
+        secure, offered = https_address(server), info.get("certificate")
+        if saved and offered and offered != saved:
+            raise UntrustedCertificate(secure, offered, changed=True)
+        try:
+            return secure, offered, server_info(secure, tls_context(offered))[0]
+        except (OSError, http.client.HTTPException, ValueError):
+            return server, None, info  # something between us and the server only passes on HTTP
+
+    for certificate in ([saved] if saved else []) + [None]:
+        try:
+            info, server = server_info(server, tls_context(certificate))
+            return server, certificate, info
+        except OSError as e:
+            if not _wrong_certificate(e):
+                raise
+            refused = e
+    # Only to ask which certificate it is. Nothing is sent, and nothing else is believed.
+    unchecked = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    unchecked.check_hostname, unchecked.verify_mode = False, ssl.CERT_NONE
+    try:
+        offered = server_info(server, unchecked)[0]["certificate"]
+        server_info(server, tls_context(offered))
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        raise refused from None
+    raise UntrustedCertificate(server, offered, changed=bool(saved))
+
+
+def secure_server(server: str, approve=lambda untrusted: False) -> str:
+    """The address to use from now on: with HTTPS if the server offers it. Its
+    certificate is remembered and this computer's key kept. Raises
+    UntrustedCertificate if approve(...) doesn't agree to a certificate."""
+    server = server.rstrip("/")
+    try:
+        address, certificate, _ = find_server(server, load_certificate(https_address(server)))
+    except UntrustedCertificate as e:
+        if not approve(e):
+            raise
+        address, certificate = e.server, e.certificate
+    except (OSError, http.client.HTTPException, ValueError):
+        return server  # off, or older than this: what comes next says so
+    if address.startswith("https://"):
+        save_certificate(address, certificate)
+        keys = read_keys()
+        # Paired before the server had HTTPS.
+        old = [s for s in keys if s != address and https_address(s) == address]
+        if old:
+            key = keys.get(address) or keys[old[0]]
+            try:
+                _write_beside_keys(key_file(), {**{s: k for s, k in keys.items() if s not in old}, address: key})
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"  Couldn't save this computer's key to {key_file()}: {e}")
+    return address
 
 
 def post_json(server: str, path: str, payload: dict, timeout: int = 10, key: str | None = None) -> dict | None:
@@ -155,7 +324,7 @@ def post_json(server: str, path: str, payload: dict, timeout: int = 10, key: str
         # "unredirected": never pass the key on if the server redirects elsewhere.
         req.add_unredirected_header("Authorization", f"Bearer {key}")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_url(req, server, timeout) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")
@@ -648,7 +817,7 @@ def download_package(server: str, key: str | None, package: dict, dest: Path):
         request.add_unredirected_header("Authorization", f"Bearer {key}")
     digest, received = hashlib.sha256(), 0
     try:
-        with urllib.request.urlopen(request, timeout=60) as response, dest.open("wb") as out:
+        with open_url(request, server, timeout=60) as response, dest.open("wb") as out:
             while chunk := response.read(1024 * 1024):
                 received += len(chunk)
                 if received > size:
@@ -796,6 +965,16 @@ def ask(parser: argparse.ArgumentParser, option: str, question: str) -> str:
     return answer
 
 
+def certificate_is_approved(untrusted: UntrustedCertificate, approved: str | None) -> bool:
+    if approved is not None:
+        return same_fingerprint(untrusted.fingerprint, approved)
+    if not (sys.stdin and sys.stdin.isatty()):
+        return False
+    print(f"{untrusted}. Its SHA-256 fingerprint:\n  {untrusted.fingerprint}")
+    print("Your admin can compare it with the one in the console, under System settings.")
+    return input("Trust this server? [y/N] ").strip().lower() in ("y", "yes")
+
+
 def run():
     parser = argparse.ArgumentParser(description="PrintBridge client: adds printers to this computer")
     parser.add_argument("--version", action="version", version=f"PrintBridge client {__version__}")
@@ -804,6 +983,9 @@ def run():
     parser.add_argument("--device-name", default=socket_module.gethostname(), help="Name to register this device as")
     parser.add_argument("--trust-publisher", metavar="NAME",
                          help="Windows: install a vendor driver signed by exactly this publisher without asking")
+    parser.add_argument("--trust-certificate", metavar="FINGERPRINT",
+                         help="Use a server that made its own HTTPS certificate without asking, if it has this "
+                              "SHA-256 fingerprint (shown in the console under System settings)")
     parser.add_argument("--watch-jobs", action="store_true",
                          help="After installing, keep running and report completed print jobs back to the server")
     parser.add_argument("--interval", type=int, default=30,
@@ -811,6 +993,15 @@ def run():
     args = parser.parse_args()
     args.server = args.server or ask(parser, "--server", "Server address, e.g. http://192.168.1.10:8000: ")
     args.code = args.code or ask(parser, "--code", "Printer's quick code: ")
+
+    typed = args.server
+    try:
+        args.server = secure_server(typed, lambda untrusted: certificate_is_approved(untrusted, args.trust_certificate))
+    except UntrustedCertificate as e:
+        sys.exit(f"{e}, and it wasn't approved. If the fingerprint is right, run this again with\n"
+                 f"  --trust-certificate {e.fingerprint}")
+    if args.server.startswith("https://") and typed.lower().startswith("http://"):
+        print(f"This server offers HTTPS, so the connection is encrypted: {args.server}")
 
     print(f"Redeeming code {args.code} against {args.server} ...")
     result = redeem_code(args.server, args.code, args.device_name)
