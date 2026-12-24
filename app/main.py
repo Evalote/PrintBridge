@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -23,6 +24,7 @@ from . import database as db
 from . import driver_inspect
 from . import driver_package
 from . import driver_upload
+from . import printer_search
 from . import printer_status
 from . import auth
 from . import mailer
@@ -217,6 +219,10 @@ class PrinterCreate(BaseModel):
     kind: PrinterKind = "office"
 
 
+class PrinterSearch(BaseModel):
+    networks: str = Field(max_length=500)
+
+
 class PairRequest(BaseModel):
     code: str
     device_name: str
@@ -376,6 +382,41 @@ def check_printers(_user: dict = Depends(require_admin)):
     """Checks every printer now, and answers when that is done."""
     printer_status.check_all()
     return {"checked": True}
+
+
+@app.get("/api/printers/search")
+def suggest_search(request: Request, _user: dict = Depends(require_admin)):
+    """What to start the "Network to search" field with. All of these are only
+    guesses that the admin sees first, so it doesn't matter that some can be forged."""
+    with db.get_db() as conn:
+        known = [r["printer_uri"] for r in conn.execute("SELECT printer_uri FROM printers ORDER BY id")]
+    places = [printer_status.places_to_try(address.strip()) for address in known if address]
+    return {"networks": printer_search.suggest_networks([
+        request.url.hostname,
+        urlsplit(mailer.public_url() or "").hostname,
+        request.client.host if request.client else None,
+        *(place[0] for place in places if place),
+    ])}
+
+
+@app.post("/api/printers/search")
+def search_printers(payload: PrinterSearch, _user: dict = Depends(require_admin)):
+    """Looks for printers on the network, and answers when that is done. Adds
+    nothing: the console sends the chosen ones to POST /api/printers."""
+    with db.get_db() as conn:
+        known = [dict(r) for r in conn.execute("SELECT name, printer_uri FROM printers ORDER BY id")]
+    try:
+        result = printer_search.search(payload.networks, known)
+    except printer_search.SearchError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    # Two printers of the same model need different names.
+    taken = {queue_name(p["name"]) for p in known}
+    for printer in result["printers"]:
+        if not printer["added_as"]:
+            if queue_name(printer["name"]) in taken:
+                printer["name"] += f" ({printer['address']})"
+            taken.add(queue_name(printer["name"]))
+    return result
 
 
 @app.patch("/api/printers/{printer_id}")

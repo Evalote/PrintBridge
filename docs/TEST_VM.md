@@ -61,6 +61,9 @@ sudo bash /opt/printbridge/vm/testbox-setup.sh
   `sudo docker compose down && sudo rm -r data && pb-update`.
 - **Run the automated tests:** in `/opt/printbridge`, run `sudo make setup`, then
   `sudo make test` and `sudo make e2e-cups`.
+- **Try "Find printers":** delete both virtual printers on the Printers page, then
+  search. The two are on one address, so they appear as one printer, "PrintBridge Virtual Printer".
+  Without deleting them, the search shows that address as already added.
 - **Test from another computer:** copy a quick code from the console, then run the agent there:
   `python agent/printbridge_agent.py --server http://<vm-ip>:8000 --code <CODE>`.
   On Windows, use an Administrator prompt.

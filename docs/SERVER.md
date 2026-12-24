@@ -176,6 +176,31 @@ console, under [System settings](#other-system-settings).
 | `PRINTBRIDGE_ADDONS` | Python modules of add-ons to load, separated by commas (see `app/addons.py`). Default: none |
 | `PRINTBRIDGE_SMTP_*`, `PRINTBRIDGE_PUBLIC_URL` | [Outgoing email](#outgoing-email). Default: off |
 
+## Finding printers on the network
+
+**Find printers on your network**, on the Printers page, searches for printers
+so that nobody has to look up their addresses. Only admins can use it. It adds
+nothing until you select printers and press **Add**.
+
+- **Which network:** the field starts with a guess, from the address your browser
+  has the console open on, the printers you already have, and the server's own
+  network. `192.168.1.0/24` covers every address that starts with 192.168.1. You
+  can also enter one address, a range such as `192.168.1.10-60`, or several with
+  commas between them. The limit is 1,024 addresses at a time, on private
+  networks only (IPv4).
+- **How it works:** the server tries ports 9100 and 631 on each address, then asks
+  what answered for its model, name and location (IPP, and SNMP with the
+  community "public"). Nothing is sent to port 9100, so nothing prints.
+- **In Docker** it works without extra settings, as long as the container can
+  reach the printers. If the field starts empty, enter your network yourself.
+- **"It didn't say what it is":** something uses the printing port but answered no
+  questions. It can be an older printer, or another program: Prometheus also uses
+  port 9100, for example.
+- **A printer is missing:** it may be off, on another network, behind a firewall, or
+  use an unusual port. Add it yourself with its address. Printers connected by USB are never found.
+- On a company network, tell whoever watches over it before you search. Security systems
+  can report a computer that contacts many addresses at once.
+
 ## Is a printer online?
 
 Once a minute, the server opens a connection to each printer and closes it again

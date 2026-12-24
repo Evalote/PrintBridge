@@ -51,9 +51,6 @@ install [on Windows only](docs/VENDOR_DRIVERS.md) for now.
 
 ## Try it
 
-You need a printer's network address, such as `192.168.1.50`. You can usually
-find it in the printer's network settings.
-
 1. **Start the server.** Get the server file for your computer from the
    [downloads page](https://github.com/Evalote/PrintBridge/releases/latest) and open it.
    ([Which file do I need?](docs/DOWNLOADS.md)) Then go to
@@ -61,8 +58,10 @@ find it in the printer's network settings.
 2. **Create your account.** Do this first, on the **Users** page: a username and a
    password are enough. Until the first account exists, anyone on your network
    can open and change everything.
-3. **Add a printer.** On the **Printers** page, type its name and address. Its
-   quick code appears in the list.
+3. **Add your printers.** On the **Printers** page, press **Search** to find the
+   printers on your network, and select the ones to add. Or type a printer's
+   address yourself, such as `192.168.1.50`. Each printer's quick code appears in the list.
+   ([Printer not found?](docs/SERVER.md#finding-printers-on-the-network))
 4. **Set it up on a computer.** Install the Windows app from the same downloads
    page. It asks for your server's address, such as `192.168.1.10:8000`, and for
    your account. Press **Add a printer** and type the code. Windows then asks

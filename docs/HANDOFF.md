@@ -26,6 +26,7 @@ sign-in with local accounts. Goal: open source.
 | API CRUD, pairing, jobs, drivers, auth matrix, roles, last-admin guard | ✅ automated (`make test`) |
 | Usernames, password reset, sending email | ✅ `tests/test_accounts.py`, `tests/test_mailer.py` (a pretend mail server); ✅ sent through a real mail provider by the owner, 2026-12-23 |
 | System settings page | ✅ `tests/test_settings.py`, `tests/test_admin_ui.py`; ❌ the email design was only looked at in Chromium, not in Outlook or phone apps |
+| Finding printers on the network | ✅ `tests/test_printer_search.py` (stand-ins); by hand against CUPS' `ippeveprinter` and net-snmp, also from inside a Docker container; ❌ no real printer |
 | Add-ons, and servers that used SSO in 0.1.0 | ✅ `tests/test_addons.py` |
 | Linux agent vs real CUPS | ✅ manually earlier; ❌ not yet automated (`scripts/e2e_cups.sh` unrun) |
 | Windows install | ✅ confirmed manually; ❌ not automated |
