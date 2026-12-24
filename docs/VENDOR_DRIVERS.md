@@ -89,7 +89,8 @@ manages network printers. USB printers are left out on purpose.
 
 **Tested** by hand in December 2026, with a stand-in for the printer: 13 driver packages from the
 [Microsoft Update Catalog](https://catalog.update.microsoft.com) were read, and those for Zebra (two), TSC, SATO, Brother TD
-and Star were installed on Windows Server and sent the right language. **Not tested:** a real label printer, Epson
+and Star were installed on Windows Server and sent the right language. Epson's own setup program for the ET-2800 (3.80.05) was
+uploaded as it is, installed on Windows Server and sent Epson's printer language. **Not tested:** a real label printer, Epson
 receipt printers, Zebra's own `.exe` download, and Mac.
 
 ## Limits to know about
