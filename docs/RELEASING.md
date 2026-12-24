@@ -15,9 +15,12 @@ and tests them; you decide when they become public.
    [**Downloads**](https://github.com/Evalote/PrintBridge/actions/workflows/downloads.yml).
    Press **Run workflow**, tick **Create a draft release**, and press the green
    **Run workflow** button.
-3. Wait about 5 minutes. The workflow builds everything, tests it, and creates a
+3. Wait 5 to 10 minutes. The workflow builds everything, tests it, and creates a
    **draft** release that only maintainers can see. If any test fails, there is
-   no draft.
+   no draft. When only an **opensuse** test failed, it is usually openSUSE's own
+   package download that hung ("Trying to exit gracefully" in its log). Open the
+   run, press **Re-run jobs**, then **Re-run failed jobs**: the draft is made once
+   they pass.
 4. Open the draft on the [Releases page](https://github.com/Evalote/PrintBridge/releases),
    try the programs, and press **Publish release**. That makes them public,
    creates the tag (such as `v0.1.0`), and publishes the Docker image with the
