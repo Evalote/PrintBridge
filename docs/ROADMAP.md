@@ -8,6 +8,6 @@
 7. Open-source readiness: issue templates, private vulnerability reporting, move `@app.on_event` → lifespan, `.dict()` → `.model_dump()`, Alembic if schema outgrows `_add_missing_columns`.
 
 ## Parked: add-ons for businesses
-Not being worked on, and not part of this repository. The free version comes first.
+Not part of this repository. The free version comes first.
 - Sign-in with Google Workspace and Microsoft 365, limited to a company's own email domains.
-- Choosing which people or groups can use which printers.
+- Assigning printers to people and computers (the places it plugs into are in `app/addons.py`), and limiting which people or groups can use which printers.

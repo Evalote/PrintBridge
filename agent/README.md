@@ -22,6 +22,8 @@ python agent/printbridge_desktop.py
   out. A server without accounts needs no sign-in.
 - **Your printers:** the PrintBridge printers on this computer, also ones added with
   the command line client.
+- **Assigned to you:** printers an admin chose for you, with an Add button. Only on
+  servers with an add-on that assigns printers.
 - **Add a printer:** type a quick code. The app itself has no administrator
   rights: it starts a second copy for this step, and Windows asks for permission.
   If the driver's publisher needs approval, a box asks about it.
@@ -52,6 +54,22 @@ server about finished jobs, whether the app is open or not.
   `wevtutil sl Microsoft-Windows-PrintService/Operational /e:false`
 
 On Linux the app doesn't report jobs; use the command line client's `--watch-jobs`.
+
+### Printers assigned to a computer
+
+If the server has an add-on for it, an admin can assign a printer to a computer.
+The scheduled task above then adds it, without anyone at the computer. Without
+that task, run the client yourself:
+
+```bash
+python3 printbridge_agent.py --server http://<your-server-ip>:8000 --assigned
+```
+
+- The computer needs one printer added with a quick code first.
+- Nobody is there to notice a wrong server, so over plain `http://` the task
+  skips makers' drivers. Office printers then get the standard Windows driver.
+- A driver whose publisher needs approval isn't installed this way.
+- Printers are only added, never removed.
 
 ## How installation actually works
 
@@ -106,6 +124,7 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
 - `--code` — a printer's permanent quick code, copied from the admin console
 - Without `--server` or `--code`, the agent asks for them
 - `--version` — show the agent's version and stop
+- `--assigned` — instead of `--code`: add the printers an admin assigned to this computer
 - `--device-name` — optional; defaults to this machine's hostname
 - `--trust-publisher NAME` — optional, Windows only; approve this driver
   publisher without being asked, for example `"Brother Industries, Ltd."`

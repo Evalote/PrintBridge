@@ -29,6 +29,7 @@ sign-in with local accounts. Goal: open source.
 | Finding printers on the network | ✅ `tests/test_printer_search.py` (stand-ins); by hand against CUPS' `ippeveprinter` and net-snmp, also from inside a Docker container; ❌ no real printer |
 | Setup guide of a new server | ✅ `tests/test_setup_guide.py`; ❌ not yet followed by a new user with the Windows app |
 | Add-ons, and servers that used SSO in 0.1.0 | ✅ `tests/test_addons.py` |
+| Printers an add-on assigns to people and computers | ✅ `tests/test_assigned_printers.py`; the scheduled task on real Windows in `scripts/e2e_desktop.py` |
 | Linux agent vs real CUPS | ✅ manually earlier; ❌ not yet automated (`scripts/e2e_cups.sh` unrun) |
 | Windows install | ✅ confirmed manually; ❌ not automated |
 | Windows job reader (event 307) | ✅ in `windows-driver.yml` (Windows Server) |

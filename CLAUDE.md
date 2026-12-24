@@ -17,7 +17,7 @@ Explain commands for newcomers, prefer one-word entry points
 - `app/templates/*.html`, `app/static/` — Jinja admin UI (vanilla JS, 4 s auto-refresh). `_macros.html` holds shared pieces, `_settings.html` and `static/settings.js` the System settings page, `_setup.html` and `static/setup.js` the setup guide a new server opens with (`setup_guide` in `app/settings.py`), `style.css` the light and dark colors, `icons.svg` the icons (no CDN: the console must work offline)
 - `app/serve.py` — starts the server without the uvicorn command; entry point of the downloadable server
 - `agent/printbridge_agent.py` — stdlib-only client CLI (CUPS `lpadmin` / Windows PowerShell)
-- `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers · `agent/job_reports.py` reports print jobs from a Windows scheduled task
+- `agent/printbridge_desktop.py` desktop app windows (customtkinter) · `agent/desktop_client.py` everything behind them; both use the agent to install printers · `agent/job_reports.py` reports print jobs from a Windows scheduled task, and adds printers assigned to the computer
 - `tests/` pytest suite · `Dockerfile`, `.github/workflows/`
 
 ## Invariants — don't break these
@@ -33,6 +33,7 @@ Explain commands for newcomers, prefer one-word entry points
 - Password and quick-code guesses are limited (`app/rate_limit.py`): any new route that accepts a quick code or password must use a limiter too.
 - Never put names or other free text in an inline `on...=""` handler, even escaped: pass an id and look the name up. Elsewhere in HTML, use `escapeHtml`.
 - The desktop app runs without administrator rights. Only its `--add-printer` copy is elevated, and that copy itself asks about driver publishers. The app forgets the session when it closes and never stores a password. It never removes printers or drivers (owner's decision). Its scheduled task runs as SYSTEM, so only the copy in Program Files may be used for it (`can_run_as_system`).
+- Printers can be assigned to people and computers only by an add-on (`printer_assignments` and `console_scripts` in `app/addons.py`, `ADDON_HTML` in `admin.html`). Computers add theirs unattended, as SYSTEM: never hand any out on a server without accounts, and never take a driver over plain HTTP then (`add_assigned_printers` in the agent).
 - Two printers can't have names that become the same queue name on a computer (`queue_name` in `app/main.py` must match the agent's `sanitize_queue_name`).
 - Label and receipt printers (`printers.kind` other than `office`) never fall back to the standard Windows driver: it sends PDF, which they can't print. `PrinterKind` in `app/main.py` must match the agent's `LABEL_KINDS`.
 - Never send anything to port 9100 to find out what a device is: a printer prints it. What found devices say about themselves is untrusted text.

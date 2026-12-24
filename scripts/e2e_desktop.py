@@ -9,6 +9,7 @@ Running as an administrator means Windows shows no permission prompt, so that
 prompt itself isn't tested.
 """
 import ctypes
+import http.server
 import json
 import os
 import socket
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 import desktop_client as desktop  # noqa: E402
 import job_reports  # noqa: E402
+import printbridge_agent as agent  # noqa: E402
 
 BASE = "http://127.0.0.1:8896"
 APP = Path(os.environ["ProgramFiles"]) / "PrintBridge" / "PrintBridge.exe"
@@ -90,6 +92,43 @@ def print_and_wait_for_the_job(count):
     assert len(jobs) == count and all(j["printer_name"] == "PB Desktop" for j in jobs), jobs
 
 
+def check_assigned_printer():
+    """The scheduled task adds a printer that a server assigned to this computer.
+    The server is a pretend one, because assigning needs an add-on."""
+    results = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def answer(self, content):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(content).encode())
+
+        def do_GET(self):
+            self.answer([] if self.path == "/api/agent/printers" else {"app": "PrintBridge"})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/api/agent/assigned":
+                return self.answer({"printers": [] if results else [
+                    {"id": 1, "name": "PB Assigned", "printer_uri": "ipp://127.0.0.1/ipp/print", "driver_package": None}]})
+            results.append((self.path, body))
+            self.answer({})
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 8897), Handler) as listener:
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        agent.save_key("http://127.0.0.1:8897", "key")
+        subprocess.run(["schtasks", "/run", "/tn", job_reports.TASK], check=True)
+        # If the task was just running, the next time is within 5 minutes.
+        wait_for("the assigned printer wasn't added", lambda: results, 400)
+        listener.shutdown()
+    print("Result:", results)
+    assert results == [("/api/agent/assigned/1", {"ok": True, "message": ""})], results
+    assert "PB_Assigned" in [name for name, _ in desktop._windows_printers()], "Windows doesn't list it"
+
+
 def main(setup, server_program, pictures):
     subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)
     assert APP.is_file(), "the app isn't in Program Files"
@@ -122,6 +161,9 @@ def main(setup, server_program, pictures):
         print_and_wait_for_the_job(2)
         print("OK: after an update, jobs of printers added earlier are reported, each once")
 
+        check_assigned_printer()
+        print("OK: the scheduled task added a printer that was assigned to this computer")
+
         refused = desktop.add_printer(BASE, "ZZZZZZ", program=[str(APP)])
         assert (refused["ok"], refused["message"]) == (False, "Invalid code"), refused
         print("OK: a wrong code is reported")
@@ -141,7 +183,7 @@ def main(setup, server_program, pictures):
     finally:
         for process in filter(None, (app, server)):
             subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
-        subprocess.run(["powershell", "-NoProfile", "-Command", "Remove-Printer -Name PB_Desktop"], capture_output=True)
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Remove-Printer -Name PB_Desktop, PB_Assigned"], capture_output=True)
 
     subprocess.run([str(APP.parent / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True, timeout=120)
     wait_for("the app wasn't removed", lambda: not APP.exists() and not any(s.exists() for s in SHORTCUTS))
