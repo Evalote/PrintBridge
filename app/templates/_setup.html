@@ -1,0 +1,95 @@
+{# The setup guide for a new server. Admins get it until they finish or close it;
+   setup.js decides which step is open. #}
+{% macro step_header(number, title) %}
+<div class="step-header"><span class="step-number"><span>{{ number }}</span>{{ ui.icon("check") }}</span><h3>{{ title }}</h3>
+  <span class="badge online">Completed</span></div>
+{% endmacro %}
+<section class="page-section active" id="page-setup">
+  <div class="page-header">
+    <div><h1>Setup guide</h1><p class="sub" id="setup-progress" role="status">Prepare this server for use in three steps</p></div>
+    {% if user %}<button class="secondary" id="setup-close" onclick="closeSetup()" title="The Dashboard also shows how to add a printer and connect a computer">Close setup guide</button>{% endif %}
+  </div>
+  <div class="setup">
+
+    <div class="card tinted" id="setup-complete" hidden>
+      <div class="card-header"><h3>{{ ui.icon("shield-check") }} Setup is complete</h3></div>
+      <p>Recommended next steps:</p>
+      <ul>
+        <li><a href="#local-users">Create accounts</a> for the people who add printers with the Windows app.</li>
+        <li><a href="#settings">Configure outgoing email</a> for password resets and offline printer alerts.</li>
+        <li><a href="#drivers">Upload drivers</a> for printers that need one from their manufacturer.</li>
+      </ul>
+      <a class="button" href="/">Open the dashboard</a>
+    </div>
+
+    <div class="card setup-step" id="setup-account" data-state="{{ 'done' if user else 'current' }}">
+      {{ step_header(1, "Create the administrator account") }}
+      {% if user %}
+      <p class="step-done">Signed in as <strong>{{ user.name or user.username or user.email }}</strong>. This console now requires sign-in.</p>
+      {% else %}
+      <div class="step-body">
+        <p class="hint first">Until this account exists, anyone who can reach this server can change it. Administrators have full access.</p>
+        {% set shortest = settings.get("password_min_length") %}
+        <form class="form" onsubmit="createFirstAccount(event)">
+          <div class="form-pair">
+            <label class="field">Username<input id="setup-username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+            <label class="field">Email<input id="setup-email" type="email" autocomplete="email" placeholder="Optional, for resets and alerts"></label>
+            <label class="field">Password<input id="setup-password" type="password" placeholder="At least {{ shortest }} characters" minlength="{{ shortest }}" autocomplete="new-password" required></label>
+            <label class="field">Confirm password<input id="setup-password-again" type="password" autocomplete="new-password" required></label>
+          </div>
+          <div class="row"><button type="submit">Create account</button><span class="error" role="alert" hidden></span></div>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="card setup-step" id="setup-printer" data-state="next">
+      {{ step_header(2, "Add a printer") }}
+      <div class="step-body">
+        <p class="hint first">Enter the printer's network address. It is usually listed in the printer's network settings menu or on its configuration page. USB printers are not supported.</p>
+        <form class="form" onsubmit="addFirstPrinter(event)">
+          <div class="form-pair">
+            <label class="field">Printer name<input id="setup-name" placeholder="e.g. Office LaserJet" required></label>
+            <label class="field">Address<input id="setup-uri" placeholder="e.g. 192.168.1.50" autocapitalize="none" spellcheck="false" required></label>
+            <label class="field">Location<input id="setup-location" placeholder="Optional, e.g. Floor 2, Room 204"></label>
+            <label class="field">Type<select id="setup-kind"></select></label>
+          </div>
+          <div class="row"><button type="submit">{{ ui.icon("plus") }} Add printer</button><span class="error" role="alert" hidden></span></div>
+        </form>
+      </div>
+      <div class="step-done">
+        <div id="setup-printers"></div>
+        <p class="hint">Add or edit printers at any time on the <a href="#printers">Printers</a> page.</p>
+      </div>
+    </div>
+
+    <div class="card setup-step" id="setup-computer" data-state="next">
+      {{ step_header(3, "Set up one computer") }}
+      <div class="step-body">
+        <p class="hint first">Complete these steps on a Windows computer that needs the printer.</p>
+        <ol class="steps">
+          <li><strong>Install the Windows app</strong>
+            Download the file ending in <code>windows-x64-setup.exe</code> from the
+            <a href="https://github.com/Evalote/PrintBridge/releases/latest" target="_blank" rel="noopener">downloads page</a>, then run it.
+            If Windows displays a "protected your PC" message, select <strong class="inline">More info</strong>, then <strong class="inline">Run anyway</strong>.</li>
+          <li><strong>Enter the server address and sign in</strong>
+            Use the account from step 1.
+            <div class="copy-row mono"><span class="server-address">{{ request.base_url }}</span>
+              <button onclick="copyServerAddress(this)" title="Copy the address">{{ ui.icon('copy') }}</button></div>
+            <p class="note-box" id="setup-address-note" hidden></p></li>
+          <li><strong>Select Add a printer and enter the quick code</strong>
+            <div id="setup-code"></div>
+            Windows requests administrator permission to install the printer.</li>
+        </ol>
+        <details>
+          <summary>Set up a Linux or Mac computer instead</summary>
+          <p class="hint">On Linux, download the file with <code>client</code> and <code>linux</code> in its name, open a terminal in that folder and run:</p>
+          <pre class="command" id="setup-command"></pre>
+          <p class="hint">On a Mac, follow the <a href="https://github.com/Evalote/PrintBridge/blob/main/agent/README.md" target="_blank" rel="noopener">client instructions</a>.</p>
+        </details>
+        <p class="waiting" role="status"><span class="dot"></span> Waiting for a computer to connect. This page updates automatically.</p>
+      </div>
+      <p class="step-done"><strong id="setup-computer-name"></strong> is connected. Print a document from it to confirm that the printer works.</p>
+    </div>
+  </div>
+</section>

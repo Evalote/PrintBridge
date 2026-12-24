@@ -36,6 +36,8 @@ DEFAULTS = {
     "date_format": "ymd",
     "update_check": True,
     "logo_version": "",
+    # Whether admins see the setup guide. A new server starts with it: see start_setup_guide.
+    "setup_guide": False,
 }
 
 # For emails. formatDate in admin.html does the same in the browser.
@@ -67,6 +69,14 @@ def save(changes: dict):
     with db.get_db() as conn:
         conn.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                          [(key, json.dumps(value)) for key, value in changes.items()])
+
+
+def start_setup_guide():
+    """Decide once whether to show the setup guide: not on a server that was
+    already in use before the guide existed."""
+    with db.get_db() as conn:
+        in_use = conn.execute("SELECT EXISTS(SELECT 1 FROM printers) OR EXISTS(SELECT 1 FROM devices)").fetchone()[0]
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('setup_guide', ?)", (json.dumps(not in_use),))
 
 
 # ---------- Logo ----------
