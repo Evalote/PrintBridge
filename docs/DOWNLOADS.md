@@ -36,7 +36,8 @@ sudo ./printbridge-client-* --server http://<server>:8000 --code <CODE>
 
 **Server:** start it, then open `http://127.0.0.1:8000/`. On Linux, allow the file
 to run first, with `chmod +x printbridge-server-*`. It is open to everyone
-who can reach it until you create the first account on its **Users** page. For a
+who can reach it until you create the first account, which is the first step of
+the setup guide it opens with. For a
 server that runs all the time, the Docker image `ghcr.io/evalote/printbridge` is
 the better choice, because it starts again by itself after a reboot.
 

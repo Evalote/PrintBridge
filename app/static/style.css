@@ -278,7 +278,7 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
 .find-form { display: flex; gap: 14px; align-items: end; padding: 0 18px 10px; }
 .find-form .field { flex: 0 1 380px; }
 .card.flush > .find-message { margin: 0; padding: 0 18px 14px; font-size: 13px; }
-.find-footer { display: flex; padding: 14px 18px; border-top: 1px solid var(--border); }
+.find-footer { display: flex; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--border); }
 #found-table td:first-child, #found-table th:first-child { width: 48px; }
 #found-table input[type=checkbox] { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 #found-table input:not([type=checkbox]) { width: 100%; min-width: 130px; }
@@ -312,6 +312,36 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
 .status-list > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
 .status-list > div:last-child { border-bottom: none; padding-bottom: 0; }
 .status-list .icon { width: 16px; height: 16px; margin-right: 6px; color: var(--text-muted); vertical-align: -3px; }
+
+/* ---------- Setup guide ---------- */
+.setup { max-width: 760px; }
+.step-header { display: flex; align-items: center; gap: 12px; }
+.step-header h3 { flex: 1; }
+.step-number { width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); font-size: 13px; font-weight: 600; }
+.setup-step > :not(.step-header) { margin: 14px 0 0 40px; }
+.setup-step > p.step-done { font-size: 13px; overflow-wrap: anywhere; }
+.setup-step .hint.first { margin-bottom: 14px; }
+.setup-step .row > .error { white-space: normal; }
+.setup-step:not([data-state="current"]) .step-body, .setup-step:not([data-state="done"]) .step-done,
+.setup-step:not([data-state="done"]) .step-header :is(.badge, .icon), .setup-step[data-state="done"] .step-number span { display: none; }
+.setup-step[data-state="next"] h3 { color: var(--text-muted); }
+.setup-step[data-state="current"] { border-color: var(--accent); }
+.setup-step[data-state="current"] .step-number { background: var(--accent); color: var(--on-accent); }
+.setup-step[data-state="done"] .step-number { background: var(--good-soft); color: var(--good); }
+.setup-step code { font-size: 12px; }
+.setup-step .note-box { margin: 8px 0 0; }
+.steps strong.inline { display: inline; }
+#setup-code { margin: 6px 0; }
+.setup-printer { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.setup-printer + .setup-printer { margin-top: 10px; }
+.setup-printer > div:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.setup-printer > .note { display: none; }  /* the status says enough here */
+.setup-step summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.command { margin: 8px 0 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.waiting { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-muted); }
+.waiting .dot { background: var(--accent); flex-shrink: 0; }
+#setup-complete .button { margin-top: 14px; }
+#setup-complete ul { margin-top: 8px; }
 
 /* ---------- Print job chart ---------- */
 .segmented { display: inline-flex; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
@@ -358,5 +388,7 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
   .stat-grid { gap: 10px; }
   .stat-card { padding: 12px; }
   .form-row { grid-template-columns: 1fr; }
+  .setup .form-pair { grid-template-columns: 1fr; }
+  .setup-step > :not(.step-header) { margin-left: 0; }
   .toolbar .search { max-width: none; flex-basis: 100%; }
 }

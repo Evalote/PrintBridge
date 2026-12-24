@@ -13,6 +13,7 @@ and must be escaped wherever it is shown.
 import errno
 import http.client
 import ipaddress
+import os
 import re
 import socket
 import ssl
@@ -20,7 +21,6 @@ import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from . import printer_status
 
@@ -74,7 +74,7 @@ def parse_networks(text: str) -> list[str]:
 
 
 def in_container() -> bool:
-    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+    return any(os.path.exists(path) for path in ("/.dockerenv", "/run/.containerenv"))
 
 
 def own_address() -> str | None:

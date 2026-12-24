@@ -89,6 +89,7 @@ def refuse_if_limited(wait: int):
 @app.on_event("startup")
 def on_startup():
     db.init_db()
+    settings.start_setup_guide()
     describe_older_uploads()
     name_older_uploads()
     if auth.nobody_can_manage():
@@ -309,6 +310,7 @@ class SettingsUpdate(BaseModel):
     time_zone: str = ""
     date_format: str = "ymd"
     update_check: bool = True
+    setup_guide: bool = False
 
 
 class MailSettings(BaseModel):
@@ -910,6 +912,14 @@ def revoke_device(device_id: int, _user: dict = Depends(require_admin)):
 
 # ---------- Pages ----------
 
+def network_address() -> str:
+    """This computer's address on its network, for people who open the console on
+    the server itself: 127.0.0.1 is no use on another computer. Empty if unknown,
+    or in a container, which only knows its own internal address."""
+    address = None if printer_search.in_container() else printer_search.own_address()
+    return "" if not address or address.startswith(("127.", "0.")) else address
+
+
 @app.get("/", response_class=HTMLResponse)
 def admin_page(request: Request):
     user = current_user(request)
@@ -927,6 +937,8 @@ def admin_page(request: Request):
         "user_role": effective_role,
         "sign_in_methods": addons.sign_in_methods,
         "system_settings": current_settings() if effective_role == "admin" else None,
+        "setup_guide": effective_role == "admin" and settings.get("setup_guide"),
+        "network_address": network_address(),
     })
 
 

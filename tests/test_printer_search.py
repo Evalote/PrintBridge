@@ -263,7 +263,7 @@ def test_find_and_add_in_the_console(client, network, live_url, browser_page, na
     network.ipp(ipp_answer(printer_make_and_model=name, printer_location=name))
     page = browser_page
     page.goto(f"{live_url}/#printers")
-    page.click("text=Find printers >> nth=0")
+    page.click("#page-printers >> text=Find printers >> nth=0")
     page.fill("#find-networks", "nonsense")
     page.click("#find-button")
     page.wait_for_selector("#find-error >> text=isn't a network")
@@ -284,3 +284,21 @@ def test_find_and_add_in_the_console(client, network, live_url, browser_page, na
     page.wait_for_timeout(200)  # an <img onerror> fires a moment later
     assert page.evaluate("window.pwned") is None
     assert [p["name"] for p in client.get("/api/printers").json()] == ["Lobby", name]
+
+
+def test_from_the_setup_guide_and_back(client, network, live_url, browser_page):  # noqa: F811
+    network.ipp(ipp_answer(printer_make_and_model="Acme 9"))
+    client.main.auth.create_local_user("admin@example.com", "Admin", "adminpass1")
+    page = browser_page
+    page.goto(f"{live_url}/login")
+    page.fill("#login-username", "admin@example.com")
+    page.fill("#login-password", "adminpass1")
+    page.click("button[type=submit]")
+    page.click("#setup-printer >> text=Find printers")
+    page.fill("#find-networks", "127.0.0.1")
+    page.click("#find-button")
+    page.wait_for_selector("#find-add >> text=Add 1 printer")
+    assert not page.is_visible("#find-continue")
+    page.click("#find-add")
+    page.click("#find-continue")
+    page.wait_for_selector("#setup-printers >> text=Acme 9")

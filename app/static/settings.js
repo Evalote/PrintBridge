@@ -1,5 +1,5 @@
 // The System settings page (_settings.html). Only admins get this file's page;
-// SETTINGS, show, setText and the date helpers come from admin.html.
+// SETTINGS, show, setText, currentAddress and the date helpers come from admin.html.
 
 function showResult(element, ok, text) {
   element.className = `result ${ok ? 'success' : 'error'}`;
@@ -83,11 +83,6 @@ function showMailPort() {
 
 function showAlertAddresses() {
   show('alerts-addresses', document.querySelector('[name=alerts_to]').value === 'addresses');
-}
-
-// The address this console is open on, or '' if other computers can't use it.
-function currentAddress() {
-  return /^(localhost|.*\.localhost|127\..*|\[::1\])$/.test(location.hostname) ? '' : location.origin;
 }
 
 // The server address starts as the one an admin uses. The browser sends it,

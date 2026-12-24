@@ -51,6 +51,11 @@ uvicorn app.main:app --host 0.0.0.0 --reload
 A new server is **open to everyone who can reach it** until the first account
 exists. That account is always an admin, whatever role you pick.
 
+A server without printers and computers opens with a **setup guide** for admins:
+create that account, add a printer, set up one computer. It disappears once all
+three are done, or when you press **Close setup guide**. Servers that were already
+in use don't show it.
+
 An **admin** can change everything. A **user** can view printers (including their
 quick codes), drivers, devices and job counts, but can't change anything or see
 the Users page. Role changes and account removals take effect immediately, even

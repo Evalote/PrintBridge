@@ -55,12 +55,13 @@ install [on Windows only](docs/VENDOR_DRIVERS.md) for now.
    [downloads page](https://github.com/Evalote/PrintBridge/releases/latest) and open it.
    ([Which file do I need?](docs/DOWNLOADS.md)) Then go to
    `http://127.0.0.1:8000/` in your browser.
-2. **Create your account.** Do this first, on the **Users** page: a username and a
-   password are enough. Until the first account exists, anyone on your network
-   can open and change everything.
-3. **Add your printers.** On the **Printers** page, press **Search** to find the
-   printers on your network, and select the ones to add. Or type a printer's
-   address yourself, such as `192.168.1.50`. Each printer's quick code appears in the list.
+2. **Create your account.** A new server opens with a setup guide that leads you
+   through this and the next two steps. A username and a password are enough. Do
+   it right away: until the first account exists, anyone on your network can open
+   and change everything.
+3. **Add your printers.** Press **Find printers** to search your network, and
+   select the ones to add. Or type a printer's address yourself, such as
+   `192.168.1.50`. Each printer gets its own quick code.
    ([Printer not found?](docs/SERVER.md#finding-printers-on-the-network))
 4. **Set it up on a computer.** Install the Windows app from the same downloads
    page. It asks for your server's address, such as `192.168.1.10:8000`, and for
