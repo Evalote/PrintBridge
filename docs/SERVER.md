@@ -224,8 +224,17 @@ the first one. With any other port, it tries only that one.
 
 ## Security limits
 
-- Quick codes never expire and can be reused. Anyone who has one can pair
-  until an admin regenerates it.
+- Quick codes can be reused and don't expire, unless an admin sets limits: on
+  the Printers page, **Set limits** below a code sets an end date, a maximum
+  number of computers, or both. Anyone who has the code can pair until
+  it reaches a limit or an admin regenerates it.
+  - The code works through the whole of its last day, in the time zone from the
+    System settings page (or of the admin's browser, if none is selected).
+  - A computer that already has the printer can add it again without being
+    counted twice. One whose access was revoked counts as a new computer.
+  - Computers that already have the printer keep it and can still print.
+  - A regenerated code keeps the limits and counts from 0 again. An end date
+    that has passed is removed.
 - Pairing (`POST /api/pair`) needs only a quick code. It gives the computer its
   own key, which job reports (`POST /api/print-jobs`), driver downloads and the list of
   its own printers need. An admin can revoke a computer on the Devices page.

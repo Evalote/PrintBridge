@@ -103,7 +103,7 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --code ABCDEF
 
 - `--server` — wherever your PrintBridge server is running (the admin
   console's address)
-- `--code` — a printer's permanent quick code, copied from the admin console
+- `--code` — a printer's quick code, copied from the admin console
 - Without `--server` or `--code`, the agent asks for them
 - `--version` — show the agent's version and stop
 - `--device-name` — optional; defaults to this machine's hostname

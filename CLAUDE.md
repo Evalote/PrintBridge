@@ -1,6 +1,6 @@
 # PrintBridge — project guide for Claude Code
 
-Open-source, DirectPrint.io-style print management. A server hosts printers + permanent
+Open-source, DirectPrint.io-style print management. A server hosts printers + reusable
 6-char quick codes; a client **agent** redeems a code and installs the printer on the
 device; admins manage everything in a web console with local accounts + roles.
 Explain commands for newcomers, prefer one-word entry points
@@ -37,7 +37,7 @@ Explain commands for newcomers, prefer one-word entry points
 - Label and receipt printers (`printers.kind` other than `office`) never fall back to the standard Windows driver: it sends PDF, which they can't print. `PrinterKind` in `app/main.py` must match the agent's `LABEL_KINDS`.
 - Never send anything to port 9100 to find out what a device is: a printer prints it. What found devices say about themselves is untrusted text.
 - PrintBridge manages network printers only. Don't add support for USB printers (owner's decision, 2026-12).
-- Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`).
+- Quick codes are permanent and reusable (alphabet `0123456789ACDEFGHJKMNPQRTUVWXY`) unless an admin sets an end date or a maximum number of computers. `/api/pair` counts a computer and checks the maximum in one SQL statement; a computer that already has the printer is not counted, so it can retry a failed install.
 - Job dedupe: `UNIQUE(printer_id, device_id, external_job_id)` + `INSERT OR IGNORE`; each computer numbers its own jobs. A re-paired computer re-sends old jobs as a new device, so `report_print_job` also matches on name and finish time.
 - Google/Microsoft sign-in is not in this repository (owner's decision, 2026-12): it lives in a private add-on and is parked. Don't add it back or advertise it here. `app/addons.py`, `auth.start_session` and the `users` table are what the add-on relies on; keep them working. An add-on must never join accounts by email: an email claim isn't proof of identity.
 - Uploaded filenames and zip members are untrusted (traversal fixed + tested; keep it so). Anything from the server that reaches a shell in the agent must be validated. Vendor setup programs are never run: 7-Zip opens them in a separate, limited process (`app/driver_upload.py`; keep `scripts/get_7zip.py` on the newest version); Windows drivers go in through `SetupCopyOEMInf` with prompts off, so untrusted ones are refused (`docs/VENDOR_DRIVERS.md`).

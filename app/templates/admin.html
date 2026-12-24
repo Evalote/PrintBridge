@@ -133,7 +133,7 @@
       <!-- Printers -->
       <section class="page-section" id="page-printers">
         <div class="page-header">
-          <div><h1>Printers</h1><p class="sub">Each printer has a permanent quick code that computers use to install it</p></div>
+          <div><h1>Printers</h1><p class="sub">Each printer has a quick code that computers use to install it</p></div>
           {% if user_role == 'admin' %}<button class="secondary" onclick="goFindPrinters()">{{ ui.icon("search") }} Find printers</button>{% endif %}
         </div>
 
@@ -437,6 +437,7 @@ let recentJobs = [];
 let showAllJobs = false;
 let chartRange = 'week';
 let editingPrinterId = null;
+let editingCodeId = null;  // the printer whose quick code limits are open
 let editingDriverId = null;
 let editingUserId = null;
 let chosenFiles = [];  // what the driver upload box holds, as {file, path}
@@ -756,7 +757,7 @@ function renderPrinters(auto) {
   setFilterOptions('printers-driver', [['', 'Any driver'], ['none', 'No driver assigned'], ...driversCache.map(d => [d.id, d.name])]);
   // Filtering redraws the table, which would throw away a half-finished edit.
   for (const id of ['printers-search', 'printers-status', 'printers-driver']) {
-    document.getElementById(id).disabled = editingPrinterId !== null;
+    document.getElementById(id).disabled = editingPrinterId !== null || editingCodeId !== null;
   }
   setRows('printers-table', filteredPrinters().map(printerRowHtml).join('') || emptyRow(7, 'No printers match'), auto);
 }
@@ -1060,6 +1061,86 @@ async function checkPrinters() {
   label.textContent = 'Check now';
 }
 
+// The quick code's limits, if it has any.
+function codeLimitsHtml(p) {
+  const notes = [];
+  if (p.code_expires_at !== null) notes.push(`${p.code_status === 'expired' ? 'Ended' : 'Valid through'} ${codeEndDate(p)}`);
+  if (p.code_max_uses !== null) notes.push(`${p.code_uses.toLocaleString()} of ${plural(p.code_max_uses, 'computer')}`);
+  const badge = { expired: '<span class="badge bad">Expired</span>', used_up: '<span class="badge offline">Limit reached</span>' }[p.code_status];
+  return (badge ? `<div class="code-state">${badge}</div>` : '') + notes.map(note => `<div class="note">${note}</div>`).join('')
+    + (IS_ADMIN ? `<div class="code-state"><button class="link small" onclick="editCodeLimits(${p.id})">${notes.length ? 'Edit limits' : 'Set limits'}</button></div>` : '');
+}
+
+// A code works through the whole of its last day, so it expires when the next one starts.
+const codeEndDate = p => formatDate(p.code_expires_at - 1, { time: false });
+
+// For date fields: 2026-12-31, in the time zone the console uses.
+function dateFieldValue(seconds) {
+  const { year, month, day } = clockParts(new Date(seconds * 1000));
+  return `${year}-${month}-${day}`;
+}
+
+function endOfDay(dateField) {
+  const [year, month, day] = dateField.split('-').map(Number);
+  const midnight = Date.UTC(year, month - 1, day + 1);
+  let time = midnight;
+  for (let i = 0; i < 2; i++) {  // the second time for clock changes in between
+    const p = clockParts(new Date(time));
+    time += midnight - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  }
+  return time / 1000;
+}
+
+function codeLimitsRowHtml(p) {
+  return `
+    <tr class="code-limits">
+      <td colspan="7"><form onsubmit="saveCodeLimits(event, ${p.id})">
+        <strong>Quick code limits for ${escapeHtml(p.name)}</strong>
+        <div class="row">
+          <label class="field">Valid through<input type="date" id="code-end" min="${dateFieldValue(Date.now() / 1000)}" max="9999-12-30" value="${p.code_expires_at === null ? '' : dateFieldValue(p.code_expires_at - 1)}"></label>
+          <label class="field">Maximum number of computers<input type="number" id="code-max" min="1" max="100000" step="1" placeholder="No limit" value="${p.code_max_uses ?? ''}"></label>
+          <button type="submit">Save</button>
+          <button type="button" class="secondary" onclick="editCodeLimits(null)">Cancel</button>
+        </div>
+        <p class="error" id="code-error" role="alert" hidden></p>
+        <p class="hint">Leave a field empty for no limit. Limits only apply to adding the printer: computers that already have it can continue to print.${p.code_max_uses === null ? ' Only computers added after you set a maximum are counted.' : ''}</p>
+      </form></td>
+    </tr>`;
+}
+
+function editCodeLimits(id) {
+  editingCodeId = id;
+  if (id !== null) editingPrinterId = null;
+  render();
+  document.getElementById('code-end')?.focus();
+}
+
+async function saveCodeLimits(e, id) {
+  e.preventDefault();
+  const printer = printersCache.find(p => p.id === id);
+  const button = e.target.querySelector('button'), end = document.getElementById('code-end'), max = fieldValue('code-max');
+  // An unchanged date is sent as it was, even if the console's time zone has changed since.
+  const expires_at = end.value === end.defaultValue ? printer.code_expires_at : end.value ? endOfDay(end.value) : null;
+  show('code-error', false);
+  button.disabled = true;
+  try {
+    const res = await fetch(`/api/printers/${id}/code-limits`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ expires_at, max_uses: max ? Number(max) : null })
+    });
+    if (!res.ok) {
+      const { detail } = await res.json().catch(() => ({}));
+      throw new Error(typeof detail === 'string' ? detail : 'The limits could not be saved. Verify the values and try again');
+    }
+    editingCodeId = null;
+    refreshAll();
+  } catch (error) {
+    setText('code-error', error instanceof TypeError ? 'The server could not be reached.' : `${error.message}.`);
+    show('code-error', true);
+    button.disabled = false;
+  }
+}
+
 function printerRowHtml(p) {
   const code = `<button class="code-chip mono" onclick="copyCode('${p.quick_code}', this)" title="Click to copy"><span class="copy-label">${p.quick_code}</span>${icon('copy')}</button>`;
 
@@ -1095,9 +1176,9 @@ function printerRowHtml(p) {
       <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
       <td>${printerStatusHtml(p)}</td>
-      <td>${code}</td>
+      <td>${code}${codeLimitsHtml(p)}</td>
       <td class="end"><div class="row-actions">${actionsCell}</div></td>
-    </tr>`;
+    </tr>${p.id === editingCodeId ? codeLimitsRowHtml(p) : ''}`;
 }
 
 function goPairDevice() {
@@ -1112,6 +1193,7 @@ function goAddPrinter() {
 
 function startEditPrinter(id) {
   editingPrinterId = id;
+  editingCodeId = null;
   refreshAll();
 }
 
@@ -1507,7 +1589,12 @@ async function setPrinterDriver(printerId, driverId, driverModel = '') {
 }
 
 async function regenerateCode(printerId) {
-  if (!confirm('This invalidates the old code — any devices that haven\'t paired yet will need the new one. Continue?')) return;
+  const printer = printersCache.find(p => p.id === printerId);
+  let limits = '';
+  if (printer.code_status === 'expired') limits += ' The new code will have no end date.';
+  else if (printer.code_expires_at !== null) limits += ` The new code will also be valid through ${codeEndDate(printer)}.`;
+  if (printer.code_max_uses !== null) limits += ` The new code can be used by ${plural(printer.code_max_uses, 'computer')}.`;
+  if (!confirm(`Replace the quick code for "${printer.name}"? The current code stops working immediately. Computers that already have the printer are not affected.${limits}`)) return;
   await fetch(`/api/printers/${printerId}/regenerate-code`, { method: 'POST' });
   refreshAll();
 }
@@ -1527,7 +1614,7 @@ if (location.hash) showPage(location.hash.slice(1));
 window.addEventListener('resize', () => renderChart());
 window.addEventListener('hashchange', () => renderChart());
 refreshAll();
-setInterval(() => { if (editingPrinterId === null && editingDriverId === null && editingUserId === null) refreshAll({ auto: true }); }, 4000);
+setInterval(() => { if (editingPrinterId === null && editingCodeId === null && editingDriverId === null && editingUserId === null) refreshAll({ auto: true }); }, 4000);
 </script>
 {% if user_role == 'admin' %}<script src="/static/settings.js?v={{ static_version }}"></script>{% endif %}
 </body>
