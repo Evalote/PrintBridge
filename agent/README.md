@@ -66,8 +66,10 @@ python3 printbridge_agent.py --server http://<your-server-ip>:8000 --assigned
 ```
 
 - The computer needs one printer added with a quick code first.
-- Nobody is there to notice a wrong server, so over plain `http://` the task
-  skips makers' drivers. Office printers then get the standard Windows driver.
+- Nobody is there to notice a wrong server, so the task skips makers' drivers
+  until the server uses HTTPS and someone has added a printer with a quick code on
+  this computer since. Office printers then get the standard Windows driver, and
+  label and receipt printers aren't added.
 - A driver whose publisher needs approval isn't installed this way.
 - Printers are only added, never removed.
 

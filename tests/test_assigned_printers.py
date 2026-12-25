@@ -103,8 +103,12 @@ def test_an_open_server_never_hands_printers_to_computers(client, live_url, assi
 
 
 @pytest.mark.parametrize("server, unattended, used", [
-    ("http://print.lan:8000", True, False), ("http://print.lan:8000", False, True), ("https://print.lan", True, True)])
-def test_unattended_computers_only_take_drivers_over_https(monkeypatch, server, unattended, used):
+    ("http://print.lan:8000", True, False), ("http://print.lan:8000", False, True), ("https://print.lan", True, True),
+    # The task switched this one to HTTPS by itself, and nobody has used it since.
+    ("https://own.lan", True, False), ("https://own.lan", False, True), ("https://used.lan", True, True)])
+def test_unattended_computers_only_take_drivers_from_known_servers(monkeypatch, server, unattended, used):
+    monkeypatch.setattr(agent, "_certificates", {"https://own.lan": "PEM", "https://used.lan": "PEM"})
+    agent.confirm_server("https://used.lan/")
     package = {"id": 3, "problem": None}
     installed = []
     monkeypatch.setattr(agent, "post_json", lambda server, path, *_, **__: (
@@ -147,6 +151,29 @@ def test_the_command_line_client_can_fetch_them(client, live_url, paired, comput
     assert run(live_url)[0] == 0 and computer == ["Copy_Room"]
     code, text = run(live_url)
     assert code == 0 and "No printers are waiting" in text
+
+
+def test_the_command_line_client_follows_the_server_to_https(monkeypatch, capsys):
+    """The key moves to the https:// address, but people keep typing the old one."""
+    agent.save_key("https://print.lan:8000", "key")
+    monkeypatch.setattr(agent, "secure_server", lambda server, approve: server.replace("http:", "https:"))
+    asked = []
+    monkeypatch.setattr(agent, "post_json", lambda server, path, *_, **__: asked.append(server) or {"printers": []})
+    monkeypatch.setattr(sys, "argv", ["agent", "--server", "http://print.lan:8000", "--assigned"])
+    with pytest.raises(SystemExit) as stopped:
+        agent.run()
+    assert stopped.value.code == 0 and asked == ["https://print.lan:8000"]
+
+
+def test_pairing_by_a_person_confirms_the_certificate_and_a_new_one_needs_it_again(monkeypatch):
+    server = "https://own.lan"
+    monkeypatch.setattr(agent, "_certificates", {server: "ONE"})
+    monkeypatch.setattr(agent, "post_json", lambda *_, **__: {"device_key": "k", "printers": []})
+    assert not agent.is_confirmed(server)
+    agent.redeem_code(server, "ABC123", "PC")
+    assert agent.is_confirmed(server)
+    agent._certificates[server] = "TWO"
+    assert not agent.is_confirmed(server)
 
 
 # ---------- The desktop app ----------
