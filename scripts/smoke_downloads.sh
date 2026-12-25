@@ -37,6 +37,14 @@ echo "OK: the server opens a .7z driver package"
 lpstat -p PB_Smoke || fail "the printer is not in CUPS"
 echo "OK: the agent added the printer"
 
+# CUPS shares its own queues over IPP, so it can stand in for a printer.
+curl -fsS -X POST "$BASE/api/printers" -H 'content-type: application/json' \
+  -d '{"name":"Test page","printer_uri":"ipp://127.0.0.1:631/printers/PB_Smoke"}' -o "$DATA/printer.json"
+ID=$(grep -oE '"id": ?[0-9]+' "$DATA/printer.json" | grep -oE '[0-9]+')
+curl -sS -X POST "$BASE/api/printers/$ID/test-page" -o "$DATA/test-page.json"
+grep -qE "accepted the page|has the page|page is printed" "$DATA/test-page.json" || fail "no test page: $(cat "$DATA/test-page.json")"
+echo "OK: the server prints a test page"
+
 kill "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null || true
 start_server
 curl -fsS "$BASE/api/devices" | grep -q smoke-box || fail "the server lost its data after a restart"

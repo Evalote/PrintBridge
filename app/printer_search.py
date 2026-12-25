@@ -213,58 +213,82 @@ def model_from_device_id(device_id: str) -> str:
 IPP_ATTRIBUTES = ("printer-make-and-model", "printer-dns-sd-name", "printer-info", "printer-location", "printer-device-id")
 
 
-def ipp_request(uri: str) -> bytes:
-    """A Get-Printer-Attributes request (RFC 8011)."""
-    def attribute(tag, name, value):
-        name, value = name.encode(), value.encode()
-        return struct.pack(">BH", tag, len(name)) + name + struct.pack(">H", len(value)) + value
+def ipp_attribute(tag: int, name: str, *values: str | int) -> bytes:
+    """One attribute. Only the first value of a list has the name."""
+    out = b""
+    for i, value in enumerate(values):
+        name_bytes = b"" if i else name.encode()
+        value = struct.pack(">i", value) if isinstance(value, int) else value.encode()
+        out += struct.pack(">BH", tag, len(name_bytes)) + name_bytes + struct.pack(">H", len(value)) + value
+    return out
 
-    return (struct.pack(">BBHIB", 1, 1, 0x000B, 1, 0x01)
-            + attribute(0x47, "attributes-charset", "utf-8")
-            + attribute(0x48, "attributes-natural-language", "en")
-            + attribute(0x45, "printer-uri", uri)
-            # Only the first value of a list has the name.
-            + b"".join(attribute(0x44, "" if i else "requested-attributes", a) for i, a in enumerate(IPP_ATTRIBUTES))
+
+def ipp_request(uri: str, operation: int = 0x000B, more: bytes = b"", questions: tuple = IPP_ATTRIBUTES) -> bytes:
+    """By default a Get-Printer-Attributes request (RFC 8011)."""
+    return (struct.pack(">BBHIB", 1, 1, operation, 1, 0x01)
+            + ipp_attribute(0x47, "attributes-charset", "utf-8")
+            + ipp_attribute(0x48, "attributes-natural-language", "en")
+            + ipp_attribute(0x45, "printer-uri", uri) + more
+            + ipp_attribute(0x44, "requested-attributes", *questions)
             + b"\x03")
 
 
-def parse_ipp(data: bytes) -> dict | None:
-    """The text attributes in an answer, or None if it isn't a success."""
+def read_ipp(data: bytes) -> tuple[int, dict[str, list[str | int | bytes]]] | None:
+    """The status and every attribute in an answer, or None if it can't be read."""
     try:
         version, _, status, _ = struct.unpack_from(">BBHI", data)
-        if version not in (1, 2) or status >= 0x0100:
+        if version not in (1, 2):
             return None
-        attributes, position = {}, 8
+        attributes, values, position = {}, [], 8
         while data[position] != 0x03:
             tag = data[position]
             position += 1
             if tag < 0x10:
-                continue  # the start of a group
+                values = []  # the start of a group
+                continue
             length, = struct.unpack_from(">H", data, position)
             name = data[position + 2:position + 2 + length].decode("ascii", "replace")
             position += 2 + length
             length, = struct.unpack_from(">H", data, position)
             value = data[position + 2:position + 2 + length]
             position += 2 + length
+            if name:  # without one, this is another value of the same attribute
+                values = []
+                attributes.setdefault(name, values)
             if tag in (0x35, 0x36) and len(value) >= 2:  # these start with a language
                 value = value[4 + struct.unpack_from(">H", value)[0]:]
-            if name and tag in (0x35, 0x36, 0x41, 0x42, 0x44):
-                attributes.setdefault(name, value.decode("utf-8", "replace"))
-        return attributes
+            if tag in (0x21, 0x23) and len(value) == 4:
+                values.append(struct.unpack(">i", value)[0])
+            elif tag in (0x35, 0x36) or 0x41 <= tag <= 0x49:
+                values.append(value.decode("utf-8", "replace"))
+            elif tag == 0x32:  # a resolution
+                values.append(value)
+        return status, attributes
     except (struct.error, IndexError):
         return None
 
 
-def post_ipp(address: str, path: str, encrypted: bool) -> bytes:
+def parse_ipp(data: bytes) -> dict | None:
+    """The texts in an answer about a printer, or None if it isn't a success."""
+    answer = read_ipp(data)
+    if not answer or answer[0] >= 0x0100:
+        return None
+    return {name: values[0] for name, values in answer[1].items() if values and isinstance(values[0], str)}
+
+
+def post_ipp(address: str, path: str, encrypted: bool, request: bytes | None = None, port: int | None = None,
+             timeout: float | None = None) -> bytes:
+    """The answer, or nothing if the printer refused the request before reading it as IPP."""
+    port, timeout = port or IPP_PORT, timeout or ANSWER_TIMEOUT
     if encrypted:
         # Printers have certificates they made themselves, and old ones only
         # know old encryption. Nothing secret is sent, so that is fine here.
         context = ssl.create_default_context()
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
         context.set_ciphers("DEFAULT:@SECLEVEL=0")
-        connection = http.client.HTTPSConnection(address, IPP_PORT, timeout=ANSWER_TIMEOUT, context=context)
+        connection = http.client.HTTPSConnection(address, port, timeout=timeout, context=context)
     else:
-        connection = http.client.HTTPConnection(address, IPP_PORT, timeout=ANSWER_TIMEOUT)
+        connection = http.client.HTTPConnection(address, port, timeout=timeout)
 
     def hang_up():
         # The timeout starts again with every byte, so a device that answers
@@ -273,11 +297,11 @@ def post_ipp(address: str, path: str, encrypted: bool) -> bytes:
             connection.sock.shutdown(socket.SHUT_RDWR)
         except (AttributeError, OSError):
             pass
-    timer = threading.Timer(ANSWER_TIMEOUT, hang_up)
+    timer = threading.Timer(timeout, hang_up)
     timer.daemon = True
     try:
         timer.start()
-        connection.request("POST", path, ipp_request(f"ipp://{address}:{IPP_PORT}{path}"),
+        connection.request("POST", path, request or ipp_request(f"ipp://{address}:{port}{path}"),
                            {"Content-Type": "application/ipp"})
         response = connection.getresponse()
         return response.read(MAX_ANSWER) if response.status == 200 else b""

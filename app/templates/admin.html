@@ -1055,6 +1055,39 @@ function printerStatusHtml(p) {
   return `<span class="badge ${p.status}"><span class="dot"></span>${label}</span>${note ? `<div class="note">${note}</div>` : ''}`;
 }
 
+// What came of each test page, by printer id: { text, failed, at }. Without text it's still being sent.
+const testPages = {};
+
+function testPageHtml(p) {
+  if (!IS_ADMIN || !p.printer_uri) return '';
+  const result = testPages[p.id];
+  const sending = result && !result.text;
+  const recent = result?.text && Date.now() - result.at < 5 * 60 * 1000;
+  return `<div class="code-state"><button class="link small" onclick="printTestPage(${p.id})" ${sending || editingPrinterId !== null || editingCodeId !== null ? 'disabled' : ''}>${sending ? 'Printing test page…' : 'Print test page'}</button></div>`
+    + (recent ? `<div class="note test-result${result.failed ? ' warn' : ''}" role="status">${result.failed ? `${icon('alert-triangle')} ` : ''}${escapeHtml(result.text)}</div>` : '');
+}
+
+async function printTestPage(id) {
+  testPages[id] = {};
+  showTestPages();
+  let text, failed = true;
+  try {
+    const res = await fetch(`/api/printers/${id}/test-page`, { method: 'POST' });
+    const answer = await res.json().catch(() => ({}));
+    failed = !res.ok;
+    text = (failed ? answer.detail : answer.message) || 'The test page could not be sent. Try again.';
+  } catch (error) {
+    text = 'The server could not be reached.';
+  }
+  testPages[id] = { text, failed, at: Date.now() };
+  showTestPages();
+}
+
+// Redrawing would throw away what someone is typing in the table.
+function showTestPages() {
+  if (editingPrinterId === null && editingCodeId === null) renderPrinters(true);
+}
+
 async function checkPrinters() {
   const button = document.getElementById('check-printers'), label = button.querySelector('span');
   button.disabled = true;
@@ -1184,7 +1217,7 @@ function printerRowHtml(p) {
       <td>${p.location ? `<span class="tag">${icon('map-pin')} ${escapeHtml(p.location)}</span>` : '—'}</td>
       <td class="address">${p.printer_uri ? `<span class="tag mono">${escapeHtml(p.printer_uri)}</span>` : '—'}</td>
       <td>${driverCell}</td>
-      <td>${printerStatusHtml(p)}</td>
+      <td>${printerStatusHtml(p)}${testPageHtml(p)}</td>
       <td>${code}${codeLimitsHtml(p)}</td>
       <td class="end"><div class="row-actions">${actionsCell}</div></td>
     </tr>${p.id === editingCodeId ? codeLimitsRowHtml(p) : ''}`;

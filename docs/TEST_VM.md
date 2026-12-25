@@ -64,6 +64,8 @@ sudo bash /opt/printbridge/vm/testbox-setup.sh
 - **Try "Find printers":** delete both virtual printers on the Printers page, then
   search. The two are on one address, so they appear as one printer, "PrintBridge Virtual Printer".
   Without deleting them, the search shows that address as already added.
+- **Try "Print test page":** press it for both virtual printers, then look in `ipp/` and
+  `raw/` at `http://<vm-ip>:8088`.
 - **Test from another computer:** copy a quick code from the console, then run the agent there:
   `python agent/printbridge_agent.py --server http://<vm-ip>:8000 --code <CODE>`.
   On Windows, use an Administrator prompt.

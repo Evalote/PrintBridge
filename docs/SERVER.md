@@ -224,6 +224,27 @@ With one of the usual printer ports, or none, in the address, the server also
 tries ports 9100, 631 and 80, because a printer that is busy printing may refuse
 the first one. With any other port, it tries only that one.
 
+## Test pages
+
+**Print test page**, below a printer's status on the Printers page, makes the server
+print one page. The result appears below the button. Only admins can use it.
+
+- It shows that the server reaches the printer and that the printer works. It
+  doesn't test the driver on a computer: print from that computer for that.
+- **With an IPP address, or an IP address alone,** the server asks the printer which kinds of
+  page it accepts, and then whether the page came out. If the printer is out of paper,
+  for example, the result says so.
+- **With `socket://` (port 9100),** the printer can't report back, so look at the
+  printer. The server asks it for its languages (over SNMP and IPP) and uses PCL,
+  PostScript or PDF, or else plain text.
+- **Label printers** get a small label in the language you chose as their type:
+  ZPL, EPL2 or CPCL. For "Other label or receipt printer" the server sends plain text.
+  Receipt printers print that, but many label printers ignore it.
+- Some inkjet printers understand only their maker's driver on port 9100. The
+  server then uses IPP, or says that it can't print to them.
+- Letters with accents are printed without them, and other alphabets as question marks.
+- Test pages don't count as print jobs on the dashboard.
+
 ## Security limits
 
 - Quick codes can be reused and don't expire, unless an admin sets limits: on
