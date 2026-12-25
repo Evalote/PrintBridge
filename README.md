@@ -80,7 +80,8 @@ To keep the server running all the time, [use Docker](docs/SERVER.md#docker).
   anything beyond a test, [turn on HTTPS](docs/HTTPS.md) on the System settings
   page, so that passwords are encrypted.
 - **Treat quick codes like a door code.** Anyone who has one and can reach the
-  server can add that printer, until you replace the code.
+  server can add that printer, until you replace the code. You can also set an
+  end date or a maximum number of computers for a code.
 - **Print jobs are reported from Windows computers with the app, even while it is closed.** Only for printers added with PrintBridge. [What is sent](agent/README.md#print-jobs-on-windows)
 
 ## Help and more

@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS printers (
     offline_since REAL,
     offline_alerted_at REAL,
     quick_code TEXT UNIQUE,
+    code_expires_at REAL,
+    code_max_uses INTEGER,
+    code_uses INTEGER NOT NULL DEFAULT 0,
     printer_uri TEXT,
     kind TEXT NOT NULL DEFAULT 'office',
     created_at REAL

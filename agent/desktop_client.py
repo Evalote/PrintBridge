@@ -330,6 +330,9 @@ def check_code(code: str, known: list[dict]) -> dict:
     printer = next((p for p in known if p.get("quick_code") == code), None)
     if not printer:
         raise ClientError("No printer has this code. Check it with whoever gave it to you.")
+    # Not "used_up": this computer may be one of those that used it. The server knows.
+    if printer.get("code_status") == "expired":
+        raise ClientError("This quick code has expired. Ask your administrator for a new one.")
     # With a vendor driver assigned, or for a label printer, adding it again can
     # switch it to another driver.
     if not printer.get("driver_id") and printer.get("kind") not in agent.LABEL_KINDS:

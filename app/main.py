@@ -251,6 +251,12 @@ class PrinterUpdate(BaseModel):
     kind: PrinterKind = "office"  # only used when it is sent
 
 
+class CodeLimits(BaseModel):
+    """Both are always sent, so that leaving one out can't remove a limit by accident."""
+    expires_at: float | None = Field(ge=0, le=253402300800)  # up to the year 9999
+    max_uses: int | None = Field(ge=1, le=100_000)
+
+
 class PrintJobReport(BaseModel):
     printer_id: int
     external_job_id: str
@@ -339,6 +345,14 @@ class RoleUpdate(BaseModel):
 
 # ---------- API: printers ----------
 
+def code_status(printer) -> str:
+    if printer["code_expires_at"] is not None and printer["code_expires_at"] <= time.time():
+        return "expired"
+    if printer["code_max_uses"] is not None and printer["code_uses"] >= printer["code_max_uses"]:
+        return "used_up"
+    return "active"
+
+
 @app.get("/api/printers")
 def list_printers(_user: dict = Depends(require_login)):
     with db.get_db() as conn:
@@ -348,7 +362,7 @@ def list_printers(_user: dict = Depends(require_login)):
                LEFT JOIN drivers d ON d.id = p.driver_id
                ORDER BY p.id"""
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [{**dict(r), "code_status": code_status(r)} for r in rows]
 
 
 def queue_name(name: str) -> str:
@@ -485,13 +499,38 @@ def delete_printer(printer_id: int, _user: dict = Depends(require_admin)):
 
 @app.post("/api/printers/{printer_id}/regenerate-code")
 def regenerate_code(printer_id: int, _user: dict = Depends(require_admin)):
+    """The new code keeps the limits, but counts computers from 0. Only an end
+    date that has passed is dropped, or the new code would never work."""
     with db.get_db() as conn:
         printer = conn.execute("SELECT id FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not printer:
             raise HTTPException(status_code=404, detail="Printer not found")
         code = db.generate_code()
-        conn.execute("UPDATE printers SET quick_code = ? WHERE id = ?", (code, printer_id))
+        conn.execute(
+            """UPDATE printers SET quick_code = ?, code_uses = 0,
+               code_expires_at = CASE WHEN code_expires_at > ? THEN code_expires_at END WHERE id = ?""",
+            (code, time.time(), printer_id))
         return {"printer_id": printer_id, "quick_code": code}
+
+
+@app.put("/api/printers/{printer_id}/code-limits")
+def set_code_limits(printer_id: int, payload: CodeLimits, _user: dict = Depends(require_admin)):
+    """An end date and a number of computers for the quick code. None is no limit."""
+    with db.get_db() as conn:
+        printer = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
+        if not printer:
+            raise HTTPException(status_code=404, detail="Printer not found")
+        # Keeping a date that has passed is fine while changing the other limit.
+        if (payload.expires_at is not None and payload.expires_at != printer["code_expires_at"]
+                and payload.expires_at <= time.time()):
+            raise HTTPException(status_code=422, detail="The end date has already passed")
+        # A new limit counts from now on, not the computers added while there was none.
+        conn.execute(
+            """UPDATE printers SET code_expires_at = ?, code_max_uses = ?,
+               code_uses = CASE WHEN code_max_uses IS NULL THEN 0 ELSE code_uses END WHERE id = ?""",
+            (payload.expires_at, payload.max_uses, printer_id))
+        updated = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
+        return {**dict(updated), "code_status": code_status(updated)}
 
 
 @app.post("/api/printers/{printer_id}/driver")
@@ -718,9 +757,9 @@ def delete_driver(driver_id: int, _user: dict = Depends(require_admin)):
 
 
 # ---------- API: pairing ----------
-# Each printer has one permanent code (set at creation, visible in the admin
-# console). It never expires and can be reused by any number of devices —
-# that's the point of a permanent code shared across a team.
+# Each printer has one code (set at creation, visible in the admin console).
+# Any number of computers can use it, for as long as it exists, unless an admin
+# sets an end date or a number of computers for it.
 
 @app.post("/api/pair")
 def pair_device(payload: PairRequest, request: Request):
@@ -733,7 +772,23 @@ def pair_device(payload: PairRequest, request: Request):
         ).fetchone()
         if not printer:
             raise HTTPException(status_code=404, detail="Invalid code")
-        pair_limiter.succeeded(address)
+        pair_limiter.succeeded(address)  # also when refused below: it wasn't a guess
+
+        if code_status(printer) == "expired":
+            raise HTTPException(status_code=410, detail="This quick code has expired. Ask your administrator for a new one.")
+        # A computer that already has this printer can add it again, for example
+        # because installing it failed. That doesn't count as another computer.
+        has_printer = device and conn.execute(
+            "SELECT 1 FROM device_printers WHERE device_id = ? AND printer_id = ?", (device["id"], printer["id"])
+        ).fetchone()
+        # Counting and checking in one statement, so that two computers at the
+        # same moment can't both be the last one.
+        if not has_printer and not conn.execute(
+            """UPDATE printers SET code_uses = code_uses + 1
+               WHERE id = ? AND (code_max_uses IS NULL OR code_uses < code_max_uses)""", (printer["id"],)
+        ).rowcount:
+            raise HTTPException(status_code=410, detail=(
+                "This quick code has reached its maximum number of computers. Ask your administrator for a new one."))
 
         # A computer that already has a valid key keeps its entry and just gets
         # another printer. Anything else is a new computer with a new key,
