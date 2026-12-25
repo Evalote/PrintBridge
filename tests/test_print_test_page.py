@@ -118,10 +118,6 @@ class RawPrinter:
 def raw():
     printer = RawPrinter()
     yield printer
-    try:
-        printer.server.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass  # the test closed it
     printer.server.close()
 
 
@@ -222,9 +218,8 @@ def test_page_that_takes_long(client, ipp):
     assert test_page(client, ipp.uri).json()["message"] == "The printer accepted the page. Check that it came out."
 
 
-def test_unusable_addresses(client, usual_ports, raw):
-    raw.server.shutdown(socket.SHUT_RDWR)  # close() alone leaves it open while its thread waits
-    raw.server.close()
+def test_unusable_addresses(client, usual_ports, monkeypatch):
+    monkeypatch.setattr(usual_ports, "RAW_PORT", 1)  # nothing listens there
     for address, message in (("", "no address"), ("usb://Zebra/ZD420", "can't print to this address"),
                              ("socket://127.0.0.1:1", "connection on port 1."), ("ipp://127.0.0.1:1/ipp/print", "didn't answer"),
                              ("127.0.0.1", "didn't accept a connection")):
