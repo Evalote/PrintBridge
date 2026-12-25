@@ -151,6 +151,15 @@ class Server:
     def printers(self) -> list[dict]:
         return self.request("/api/printers")
 
+    def assigned(self) -> list[int]:
+        """The ids of the printers an admin assigned to this person. Servers up to 0.2.0 don't know this."""
+        try:
+            return self.request("/api/client/assigned")["printers"]
+        except ClientError as e:
+            if isinstance(e.__cause__, urllib.error.HTTPError) and e.__cause__.code == 404:
+                return []
+            raise
+
 
 def _request(opener, url: str, payload: dict | None = None, timeout: float = 10):
     data = None if payload is None else json.dumps(payload).encode()
@@ -314,6 +323,13 @@ def added_printers(known: list[dict]) -> list[dict]:
             "location": (match.get("location") or "") if match else "",
         })
     return sorted(printers, key=lambda p: p["name"].lower())
+
+
+def waiting_printers(known: list[dict], assigned: list[int], added: list[dict]) -> list[dict]:
+    """The printers assigned to this person that aren't on this computer yet."""
+    queues = {p["queue"] for p in added}
+    return sorted((p for p in known if p["id"] in assigned and agent.sanitize_queue_name(p["name"]) not in queues),
+                  key=lambda p: p["name"].lower())
 
 
 # ---------- Adding a printer ----------

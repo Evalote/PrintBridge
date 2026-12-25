@@ -11,11 +11,21 @@ also handles GET /auth/desktop/x and POST /auth/desktop-session (BrowserSignIn i
 agent/desktop_client.py shows what they are sent). It keeps its
 people in the `users` table with "x" as their provider, and signs them in with
 auth.start_session.
+
+An add-on can also decide which printers belong to a person or a computer: it
+sets `printer_assignments` to an object with the methods of PrinterAssignments.
+The desktop app then offers people their printers, and computers add theirs by
+themselves (agent/job_reports.py). Without one, nothing is assigned to anybody.
+
+`console_scripts` lists addresses of scripts that the console loads for admins.
+They can add to its tables and to its refresh; see ADDON_HTML in admin.html. An
+add-on serves them itself, with main.require_admin.
 """
 
 import importlib
 import os
 from dataclasses import dataclass
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -26,7 +36,24 @@ class SignInMethod:
     icon: str     # a symbol in static/icons.svg
 
 
+class PrinterAssignments(Protocol):
+    """Each method gets an open database connection. Printer ids that don't
+    exist (any more) are ignored."""
+
+    def for_user(self, conn, user_id: int) -> list[int]:
+        """The printers that this person should be offered."""
+
+    def for_device(self, conn, device_id: int) -> list[int]:
+        """The printers that this computer should add now. Called every few
+        minutes, so a printer has to be left out once device_result was called."""
+
+    def device_result(self, conn, device_id: int, printer_id: int, ok: bool, message: str):
+        """How adding one of them went. `message` is untrusted text."""
+
+
 sign_in_methods: list[SignInMethod] = []
+console_scripts: list[str] = []
+printer_assignments: PrinterAssignments | None = None
 
 
 def load(app):

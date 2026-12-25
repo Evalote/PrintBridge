@@ -381,6 +381,8 @@ class Printers(ctk.CTkFrame):
         self.app = app
         self.known: list[dict] = []
         self.shown: list[dict] | None = None
+        self.assigned: list[int] = []
+        self.waiting: list[dict] = []
         self.next_refresh = 0.0
 
         header = ctk.CTkFrame(self, fg_color="transparent")
@@ -415,12 +417,12 @@ class Printers(ctk.CTkFrame):
         def work():
             problem = None
             try:
-                known = server.printers()
+                known, assigned = server.printers(), server.assigned()
             except client.SignedOut:
                 raise
             except client.ClientError as e:
-                known, problem = self.known, e  # printing doesn't need the server
-            return known, client.added_printers(known), problem
+                known, assigned, problem = self.known, self.assigned, e  # printing doesn't need the server
+            return known, assigned, client.added_printers(known), problem
         self.app.background(self, work, self.loaded, self.failed)
 
     def failed(self, error):
@@ -430,51 +432,65 @@ class Printers(ctk.CTkFrame):
             self.status.configure(text=str(error), text_color=DANGER)
 
     def loaded(self, result):
-        self.known, printers, problem = result
+        self.known, self.assigned, printers, problem = result
+        waiting = client.waiting_printers(self.known, self.assigned, printers)
         if problem:
             self.status.configure(text=str(problem), text_color=DANGER)
         else:
             count = len(printers)
             self.status.configure(text_color=MUTED, text="No printers added on this computer yet" if not count else
                                   f"{count} printer{'s' if count != 1 else ''} on this computer")
-        if printers == self.shown:
+        # The rest of what the server says about a printer changes all the time.
+        waiting = [{key: p.get(key) for key in ("name", "location", "quick_code")} for p in waiting]
+        if (printers, waiting) == (self.shown, self.waiting):
             return  # redrawing would make the list flicker
-        self.shown = printers
+        self.shown, self.waiting = printers, waiting
         for child in self.list.winfo_children():
             child.destroy()
-        if not printers:
+        if waiting:
+            label(self.list, "Assigned to you", 13, MUTED, weight="bold").pack(anchor="w", padx=6, pady=(0, 4))
+            for printer in waiting:
+                self.add_row(printer, waiting=True)
+            if printers:
+                label(self.list, "On this computer", 13, MUTED, weight="bold").pack(anchor="w", padx=6, pady=(8, 4))
+        elif not printers:
             label(self.list, "Press \"Add a printer\" and type the quick code\nyour admin gave you.",
                   14, MUTED).pack(pady=60)
         for printer in printers:
             self.add_row(printer)
         # The scroll bar is always there; only show it when there is something to scroll.
-        self.list.configure(scrollbar_button_color=BORDER if len(printers) > 4 else BACKGROUND)
+        self.list.configure(scrollbar_button_color=BORDER if len(printers) + len(waiting) > 4 else BACKGROUND)
 
-    def add_row(self, printer):
+    def add_row(self, printer, waiting=False):
         row = ctk.CTkFrame(self.list, fg_color=SURFACE, corner_radius=10, border_width=1, border_color=BORDER)
         row.pack(fill="x", padx=(6, 8), pady=(0, 8))
         icon = ctk.CTkFrame(row, fg_color=ACCENT_SOFT, corner_radius=8, width=40, height=40)
         icon.pack(side="left", padx=12, pady=12)
         icon.pack_propagate(False)
         ctk.CTkLabel(icon, text="", image=picture("printer-light.png", "printer-dark.png", (22, 22))).pack(expand=True)
+        if waiting:
+            plain_button(row, "Add", lambda: self.open_dialog(printer), width=64, height=34).pack(
+                side="right", padx=(0, 12))
+        width = 210 if waiting else 290
         text = ctk.CTkFrame(row, fg_color="transparent")
         text.pack(side="left", fill="x", expand=True, padx=(0, 12), pady=8)
         label(text, printer["name"], 14, weight="bold", anchor="w", justify="left",
-              wraplength=290, height=22).pack(anchor="w")
+              wraplength=width, height=22).pack(anchor="w")
         if printer["location"]:
             label(text, printer["location"], 12, MUTED, anchor="w", justify="left",
-                  wraplength=290, height=18).pack(anchor="w")
+                  wraplength=width, height=18).pack(anchor="w")
 
-    def open_dialog(self):
-        AddPrinter(self)
+    def open_dialog(self, printer=None):
+        AddPrinter(self, printer)
 
 
 class AddPrinter(ctk.CTkToplevel):
-    """The box for adding a printer by quick code."""
+    """The box for adding a printer by quick code. For an assigned `printer` it
+    fills in the code and starts right away."""
 
-    def __init__(self, printers: Printers):
+    def __init__(self, printers: Printers, printer: dict | None = None):
         super().__init__(printers, fg_color=BACKGROUND)
-        self.printers, self.app = printers, printers.app
+        self.printers, self.app, self.assigned = printers, printers.app, printer
         self.working = False
         self.title("Add a printer")
         self.resizable(False, False)
@@ -511,6 +527,9 @@ class AddPrinter(ctk.CTkToplevel):
         self.grab_set()
         self.lift()
         self.code.focus_set()
+        if self.assigned:
+            self.code.insert(0, self.assigned["quick_code"])
+            self.add()
 
     def close(self):
         if not self.working:  # it would go on without telling how it ended

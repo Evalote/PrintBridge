@@ -265,6 +265,11 @@ class PrintJobReport(BaseModel):
     completed_at: float | None = None
 
 
+class AssignedPrinterResult(BaseModel):
+    ok: bool
+    message: str = Field("", max_length=1000)
+
+
 class LocalLoginRequest(BaseModel):
     # A username or an email. Desktop apps up to 0.1.0 call the field "email".
     username: str = Field(validation_alias=AliasChoices("username", "email"))
@@ -850,6 +855,49 @@ def paired_printers(device: dict = Depends(require_device)):
         return [dict(r) for r in rows]
 
 
+# ---------- API: assigned printers ----------
+# Which printers belong to whom is up to an add-on (see addons.py). These routes
+# are always here, so that the desktop app and the agent get an answer from
+# every server.
+
+@app.get("/api/client/assigned")
+def printers_for_me(user: dict = Depends(require_login)):
+    """The ids of the printers that the desktop app offers this person. They only
+    save typing a quick code: other printers can still be added with theirs."""
+    if not addons.printer_assignments or "id" not in user:
+        return {"printers": []}
+    with db.get_db() as conn:
+        return {"printers": addons.printer_assignments.for_user(conn, user["id"])}
+
+
+@app.post("/api/agent/assigned")
+def printers_for_this_computer(device: dict = Depends(require_device)):
+    """What this computer should add now, in the same form as /api/pair. POST,
+    because it also pairs the computer with those printers, so that it can
+    download their drivers and report their jobs."""
+    # Without accounts everyone on the network is an admin, and nobody there
+    # should be able to install things on computers.
+    if not addons.printer_assignments or not auth.any_auth_configured():
+        return {"printers": []}
+    printers = []
+    with db.get_db() as conn:
+        for printer_id in addons.printer_assignments.for_device(conn, device["id"]):
+            printer = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
+            if printer:
+                conn.execute("INSERT OR IGNORE INTO device_printers (device_id, printer_id) VALUES (?, ?)",
+                             (device["id"], printer_id))
+                printers.append({**dict(printer), "driver_package": package_for_agent(conn, printer)})
+    return {"printers": printers}
+
+
+@app.post("/api/agent/assigned/{printer_id}")
+def assigned_printer_result(printer_id: int, payload: AssignedPrinterResult, device: dict = Depends(require_device)):
+    if addons.printer_assignments:
+        with db.get_db() as conn:
+            addons.printer_assignments.device_result(conn, device["id"], printer_id, payload.ok, payload.message)
+    return {"received": True}
+
+
 # ---------- API: print jobs ----------
 # The server has no visibility into printing unless something tells it —
 # jobs go straight from a device's OS to the printer once installed. This
@@ -1002,6 +1050,7 @@ def admin_page(request: Request):
         "user": user,
         "user_role": effective_role,
         "sign_in_methods": addons.sign_in_methods,
+        "console_scripts": addons.console_scripts if effective_role == "admin" else [],
         "system_settings": current_settings() if effective_role == "admin" else None,
         "setup_guide": effective_role == "admin" and settings.get("setup_guide"),
         "network_address": network_address(),

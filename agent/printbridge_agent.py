@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import os
@@ -956,6 +957,59 @@ def install_printer(printer: dict, server: str = "", key: str | None = None,
         return None
 
 
+class _Copy:
+    """Keeps what is printed, and still shows it."""
+
+    def __init__(self, shown):
+        self.shown, self.kept = shown, ""
+
+    def write(self, text: str) -> int:
+        self.kept += text
+        if self.shown:  # None in a program without a console window
+            self.shown.write(text)
+        return len(text)
+
+    def flush(self):
+        if self.shown:
+            self.shown.flush()
+
+
+def add_assigned_printers(server: str, key: str, unattended: bool = False) -> tuple[int, int]:
+    """Adds the printers that an admin assigned to this computer, and tells the
+    server how it went. Returns how many were added and how many failed.
+
+    `unattended` is for the Windows app's scheduled task. Nobody is there to
+    notice a wrong server then, so it takes drivers over HTTPS only: on a plain
+    http:// network someone could answer in the server's place, with a driver
+    that is properly signed but has a known security hole."""
+    try:
+        answer = post_json(server, "/api/agent/assigned", {}, key=key)
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        print(f"  Could not reach {server}: {e}")
+        return 0, 0
+    added = failed = 0
+    for printer in (answer or {}).get("printers", []):
+        package = printer.get("driver_package")
+        if unattended and package and not server.lower().startswith("https://"):
+            package["problem"] = ("drivers are only installed automatically if the server uses HTTPS; "
+                                  "to use this one, add the printer on the computer with its quick code")
+        output = _Copy(sys.stdout)
+        with contextlib.redirect_stdout(output):
+            try:
+                ok = bool(install_printer(printer, server, key))
+            except Exception as e:  # the next printer may still work
+                print(f"  Failed: {e}")
+                ok = False
+        added, failed = added + ok, failed + (not ok)
+        lines = [line.strip() for line in output.kept.splitlines() if line.strip()][1:]  # after "Installing: ..."
+        note = [line for line in lines if line.startswith("Vendor driver not used")]
+        with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+            # If this gets lost, the server hands the printer out again next time.
+            post_json(server, f"/api/agent/assigned/{int(printer['id'])}",
+                      {"ok": ok, "message": " ".join(note if ok else lines)[:1000]}, key=key)
+    return added, failed
+
+
 def ask(parser: argparse.ArgumentParser, option: str, question: str) -> str:
     """Ask for a missing setting, for people who start the program by
     double-clicking it. Scripts still get an error instead of a hang."""
@@ -980,6 +1034,8 @@ def run():
     parser.add_argument("--version", action="version", version=f"PrintBridge client {__version__}")
     parser.add_argument("--server", help="PrintBridge server URL, e.g. http://192.168.1.10:8000")
     parser.add_argument("--code", help="6-character quick code from the admin console")
+    parser.add_argument("--assigned", action="store_true",
+                         help="Instead of using a code, add the printers that an admin assigned to this computer")
     parser.add_argument("--device-name", default=socket_module.gethostname(), help="Name to register this device as")
     parser.add_argument("--trust-publisher", metavar="NAME",
                          help="Windows: install a vendor driver signed by exactly this publisher without asking")
@@ -992,6 +1048,16 @@ def run():
                          help="Seconds between job checks when using --watch-jobs (default: 30)")
     args = parser.parse_args()
     args.server = args.server or ask(parser, "--server", "Server address, e.g. http://192.168.1.10:8000: ")
+    if args.assigned:
+        key = load_key(args.server)
+        if not key:
+            parser.error("this computer isn't paired with that server yet; add a first printer with --code")
+        try:
+            added, failed = add_assigned_printers(args.server, key)
+        except KeyRefused:
+            sys.exit(1)
+        print(f"\nDone: {added} installed, {failed} failed." if added or failed else "No printers are waiting for this computer.")
+        sys.exit(1 if failed else 0)
     args.code = args.code or ask(parser, "--code", "Printer's quick code: ")
 
     typed = args.server

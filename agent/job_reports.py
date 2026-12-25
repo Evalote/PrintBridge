@@ -1,5 +1,6 @@
 """
-Tells the server which documents were printed, for the Windows desktop app.
+Tells the server which documents were printed, for the Windows desktop app, and
+adds printers that an admin assigned to this computer.
 
 Adding a printer turns on Windows' print log and makes a scheduled task, which
 starts this program every few minutes with --report-jobs. So jobs are counted
@@ -28,7 +29,7 @@ try {
     if ($LASTEXITCODE) { throw "the print log couldn't be turned on" }
     $minutes = New-TimeSpan -Minutes 5
     Register-ScheduledTask -Force -TaskName $env:PB_TASK `
-        -Description 'Tells the PrintBridge server which documents were printed on its printers.' `
+        -Description 'Tells the PrintBridge server which documents were printed, and adds printers that an admin assigned to this computer.' `
         -Action (New-ScheduledTaskAction -Execute $env:PB_PROGRAM -Argument '--report-jobs') `
         -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval $minutes) `
         -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount) `
@@ -136,6 +137,19 @@ def report_new_jobs() -> bool:
         agent.write_private_json(progress_file(), progress)
 
 
+def add_assigned_printers() -> bool:
+    """For every server this computer has a key for. Only the installed program
+    runs this, as SYSTEM, so nobody is asked anything. Printers are never removed."""
+    all_added = True
+    for server, key in agent.read_keys().items():
+        try:
+            _, failed = agent.add_assigned_printers(server, key, unattended=True)
+            all_added = all_added and not failed
+        except agent.KeyRefused:
+            all_added = False
+    return all_added
+
+
 def run(option: str) -> int:
     """No window can be shown here, so problems only end up in the exit code,
     which Task Scheduler shows as the task's last result."""
@@ -143,7 +157,9 @@ def run(option: str) -> int:
         if agent.PACKAGED:
             agent.prepare_packaged_program()
         if option == "--report-jobs":
-            return 0 if report_new_jobs() else 1
+            # In this order, so that a slow driver doesn't hold up the reports.
+            reported = report_new_jobs()
+            return 0 if add_assigned_printers() and reported else 1
         set_up()
         return 0
     except Exception as e:

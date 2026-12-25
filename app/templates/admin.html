@@ -511,6 +511,14 @@ async function getJson(url) {
   return response.json();
 }
 
+// For add-ons (see app/addons.py). Their scripts add functions to these lists.
+// ADDON_REFRESH is called with every refresh, to load what the others need.
+// ADDON_HTML gets one device or user and returns HTML for its row. The same
+// rules apply there: escape every name, and give handlers an id only.
+const ADDON_REFRESH = [];
+const ADDON_HTML = { device: [], user: [] };
+const addonHtml = (kind, item) => ADDON_HTML[kind].map(html => html(item)).join('');
+
 async function refreshAll({ auto = false } = {}) {
   try {
     [printersCache, driversCache, devicesCache, jobSummary, jobHistory, recentJobs, usersCache] = await Promise.all([
@@ -522,6 +530,7 @@ async function refreshAll({ auto = false } = {}) {
       getJson('/api/print-jobs?limit=50'),
       IS_ADMIN ? getJson('/api/users') : [],
     ]);
+    await Promise.all(ADDON_REFRESH.map(load => load()));
   } catch (e) {
     showServerStatus(false);
     return;
@@ -836,7 +845,7 @@ function renderDevices(auto) {
     <tr>
       <td><div class="item"><span class="item-icon">${icon('device-desktop')}</span><div><strong>${escapeHtml(d.name)}</strong></div></div></td>
       <td>${escapeHtml(d.os) || '—'}</td>
-      <td><div class="tags">${d.printers.map(p => `<span class="tag accent">${icon('printer')} ${escapeHtml(p.name)}</span>`).join('') || '—'}</div></td>
+      <td><div class="tags">${d.printers.map(p => `<span class="tag accent">${icon('printer')} ${escapeHtml(p.name)}</span>`).join('') || '—'}</div>${addonHtml('device', d)}</td>
       <td>${deviceAccessLabel(d.status)}</td>
       <td class="muted">${timeAgo(d.paired_at)}</td>
       <td class="end">${IS_ADMIN && d.status === 'active' ? `<button class="danger" onclick="revokeDevice(${d.id})" title="Revoke access">Revoke</button>` : ''}</td>
@@ -867,7 +876,7 @@ function renderUsers(auto) {
       </form></td>
     </tr>` : `
     <tr>
-      <td><strong>${escapeHtml(u.name)}</strong><div class="note">${[u.username, u.email].filter(x => x && x !== u.name).map(escapeHtml).join(' · ')}</div></td>
+      <td><strong>${escapeHtml(u.name)}</strong><div class="note">${[u.username, u.email].filter(x => x && x !== u.name).map(escapeHtml).join(' · ')}</div>${addonHtml('user', u)}</td>
       <td>${providerLabel(u.provider)}</td>
       <td>
         <select onchange="changeUserRole(${u.id}, this.value)" aria-label="Role">
@@ -1617,5 +1626,7 @@ refreshAll();
 setInterval(() => { if (editingPrinterId === null && editingCodeId === null && editingDriverId === null && editingUserId === null) refreshAll({ auto: true }); }, 4000);
 </script>
 {% if user_role == 'admin' %}<script src="/static/settings.js?v={{ static_version }}"></script>{% endif %}
+{% for address in console_scripts %}<script src="{{ address }}"></script>
+{% endfor %}
 </body>
 </html>
