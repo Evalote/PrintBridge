@@ -229,6 +229,42 @@ def save_certificate(server: str, certificate: str | None):
         print(f"  Couldn't save the server's certificate to {certificates_file()}: {e}")
 
 
+def confirmed_file() -> Path:
+    return key_file().with_name("confirmed.json")
+
+
+def _confirmed() -> dict:
+    try:
+        saved = json.loads(confirmed_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def confirm_server(server: str):
+    """Someone at this computer just used this server, so its certificate counts
+    as known to a person and not only to the scheduled task."""
+    server = server.rstrip("/")
+    certificate = load_certificate(server)
+    if not certificate or _confirmed().get(server) == certificate:
+        return
+    try:
+        _write_beside_keys(confirmed_file(), {**_confirmed(), server: certificate})
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  Couldn't save {confirmed_file()}: {e}")
+
+
+def is_confirmed(server: str) -> bool:
+    """Over HTTPS, with a certificate that this computer trusts anyway or that was
+    there when someone used the server. The scheduled task switches a server from
+    http:// to HTTPS by itself, and then takes whatever certificate it is given."""
+    server = server.rstrip("/")
+    if not server.lower().startswith("https://"):
+        return False
+    certificate = load_certificate(server)
+    return certificate is None or _confirmed().get(server) == certificate
+
+
 def open_url(request: urllib.request.Request, server: str, timeout: float):
     context = tls_context(load_certificate(server)) if server.lower().startswith("https://") else None
     return urllib.request.urlopen(request, timeout=timeout, context=context)
@@ -510,6 +546,7 @@ def redeem_code(server: str, code: str, device_name: str) -> dict:
         sys.exit(1)
     if result.get("device_key"):
         save_key(server, result["device_key"])
+    confirm_server(server)
     return result
 
 
@@ -979,9 +1016,9 @@ def add_assigned_printers(server: str, key: str, unattended: bool = False) -> tu
     server how it went. Returns how many were added and how many failed.
 
     `unattended` is for the Windows app's scheduled task. Nobody is there to
-    notice a wrong server then, so it takes drivers over HTTPS only: on a plain
-    http:// network someone could answer in the server's place, with a driver
-    that is properly signed but has a known security hole."""
+    notice a wrong server then, so it only takes drivers from one that
+    is_confirmed: otherwise someone on the network could answer in the server's
+    place, with a driver that is properly signed but has a known security hole."""
     try:
         answer = post_json(server, "/api/agent/assigned", {}, key=key)
     except (OSError, http.client.HTTPException, ValueError) as e:
@@ -990,9 +1027,9 @@ def add_assigned_printers(server: str, key: str, unattended: bool = False) -> tu
     added = failed = 0
     for printer in (answer or {}).get("printers", []):
         package = printer.get("driver_package")
-        if unattended and package and not server.lower().startswith("https://"):
-            package["problem"] = ("drivers are only installed automatically if the server uses HTTPS; "
-                                  "to use this one, add the printer on the computer with its quick code")
+        if unattended and package and not is_confirmed(server):
+            package["problem"] = ("drivers are only installed automatically once the server uses HTTPS and a printer was "
+                                  "added on this computer since then; add this one there with its quick code")
         output = _Copy(sys.stdout)
         with contextlib.redirect_stdout(output):
             try:
@@ -1048,6 +1085,18 @@ def run():
                          help="Seconds between job checks when using --watch-jobs (default: 30)")
     args = parser.parse_args()
     args.server = args.server or ask(parser, "--server", "Server address, e.g. http://192.168.1.10:8000: ")
+    if not args.assigned:
+        args.code = args.code or ask(parser, "--code", "Printer's quick code: ")
+
+    typed = args.server
+    try:
+        args.server = secure_server(typed, lambda untrusted: certificate_is_approved(untrusted, args.trust_certificate))
+    except UntrustedCertificate as e:
+        sys.exit(f"{e}, and it wasn't approved. If the fingerprint is right, run this again with\n"
+                 f"  --trust-certificate {e.fingerprint}")
+    if args.server.startswith("https://") and typed.lower().startswith("http://"):
+        print(f"This server offers HTTPS, so the connection is encrypted: {args.server}")
+
     if args.assigned:
         key = load_key(args.server)
         if not key:
@@ -1058,16 +1107,6 @@ def run():
             sys.exit(1)
         print(f"\nDone: {added} installed, {failed} failed." if added or failed else "No printers are waiting for this computer.")
         sys.exit(1 if failed else 0)
-    args.code = args.code or ask(parser, "--code", "Printer's quick code: ")
-
-    typed = args.server
-    try:
-        args.server = secure_server(typed, lambda untrusted: certificate_is_approved(untrusted, args.trust_certificate))
-    except UntrustedCertificate as e:
-        sys.exit(f"{e}, and it wasn't approved. If the fingerprint is right, run this again with\n"
-                 f"  --trust-certificate {e.fingerprint}")
-    if args.server.startswith("https://") and typed.lower().startswith("http://"):
-        print(f"This server offers HTTPS, so the connection is encrypted: {args.server}")
 
     print(f"Redeeming code {args.code} against {args.server} ...")
     result = redeem_code(args.server, args.code, args.device_name)
