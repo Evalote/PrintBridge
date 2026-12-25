@@ -200,6 +200,7 @@ td.address .tag { font-size: 11px; overflow-wrap: anywhere; }
 .item-icon.square { border-radius: 8px; }
 .note { font-size: 12px; color: var(--text-muted); margin-top: 1px; }
 .note .icon { width: 14px; height: 14px; vertical-align: -2px; }
+.note.test-result { min-width: 200px; max-width: 280px; }
 .note.warn { color: var(--amber); min-width: 200px; max-width: 380px; }
 
 /* ---------- Small labels ---------- */

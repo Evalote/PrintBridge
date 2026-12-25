@@ -27,6 +27,7 @@ sign-in with local accounts. Goal: open source.
 | Usernames, password reset, sending email | ✅ `tests/test_accounts.py`, `tests/test_mailer.py` (a pretend mail server); ✅ sent through a real mail provider by the owner, 2026-12-23 |
 | System settings page | ✅ `tests/test_settings.py`, `tests/test_admin_ui.py`; ❌ the email design was only looked at in Chromium, not in Outlook or phone apps |
 | Finding printers on the network | ✅ `tests/test_printer_search.py` (stand-ins); by hand against CUPS' `ippeveprinter` and net-snmp, also from inside a Docker container; ❌ no real printer |
+| Test pages | ✅ `tests/test_print_test_page.py` (stand-ins); by hand through CUPS as an IPP printer (PDF, PWG Raster, JPEG, PostScript, text); ❌ no real office, label or receipt printer |
 | Setup guide of a new server | ✅ `tests/test_setup_guide.py`; ❌ not yet followed by a new user with the Windows app |
 | Add-ons, and servers that used SSO in 0.1.0 | ✅ `tests/test_addons.py` |
 | Printers an add-on assigns to people and computers | ✅ `tests/test_assigned_printers.py`; the scheduled task on real Windows in `scripts/e2e_desktop.py` |

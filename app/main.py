@@ -24,6 +24,7 @@ from . import driver_inspect
 from . import driver_package
 from . import driver_upload
 from . import https
+from . import print_test_page
 from . import printer_search
 from . import printer_status
 from . import auth
@@ -482,6 +483,19 @@ def update_printer(printer_id: int, payload: PrinterUpdate, _user: dict = Depend
     if address_changed:
         status_checker.check_soon()
     return updated
+
+
+@app.post("/api/printers/{printer_id}/test-page")
+def send_test_page(printer_id: int, _user: dict = Depends(require_admin)):
+    """Prints a page and answers when the printer has it, or is known to have a problem."""
+    with db.get_db() as conn:
+        printer = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
+    if not printer:
+        raise HTTPException(status_code=404, detail="Printer not found")
+    try:
+        return {"message": print_test_page.send(dict(printer), settings.format_time(time.time()))}
+    except print_test_page.PrintError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @app.delete("/api/printers/{printer_id}")
