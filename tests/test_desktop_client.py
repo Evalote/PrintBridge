@@ -6,6 +6,7 @@ skipped without them:
 import contextlib
 import gc
 import http.server
+import re
 import sys
 import threading
 import time
@@ -18,6 +19,7 @@ import desktop_client as desktop  # noqa: E402
 import printbridge_agent as agent  # noqa: E402
 
 EMAIL, PASSWORD = "admin@example.com", "adminpass1"
+TCL_FILE_UNREADABLE = re.compile(r"""couldn't read file "[^"]*/tcl/[^"]*\.tcl\"""")
 
 
 @pytest.fixture(autouse=True)
@@ -251,10 +253,11 @@ def open_app(monkeypatch):
             except tkinter.TclError as e:
                 if "display" in str(e):
                     pytest.skip(f"no screen: {e}")
-                # On GitHub's Windows machines, Tcl now and then fails to read its own
-                # init.tcl ("No error") when a process opens one window after another,
-                # as these tests do. The app opens one window per process.
-                if not attempts_left or "init.tcl" not in str(e) or "No error" not in str(e):
+                # On GitHub's Windows machines, Tcl now and then fails to read one of its
+                # own files, such as init.tcl or combobox.tcl, when a process opens one
+                # window after another, as these tests do. The file is there: the windows
+                # before it used it too. The app opens one window per process.
+                if not attempts_left or not TCL_FILE_UNREADABLE.search(str(e)):
                     raise
                 time.sleep(0.5)
     yield start
