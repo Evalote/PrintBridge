@@ -134,13 +134,16 @@
       <section class="page-section" id="page-printers">
         <div class="page-header">
           <div><h1>Printers</h1><p class="sub">Each printer has a quick code that computers use to install it</p></div>
-          {% if user_role == 'admin' %}<button class="secondary" onclick="goFindPrinters()">{{ ui.icon("search") }} Find printers</button>{% endif %}
+          {% if user_role == 'admin' %}<div class="row">
+            <button class="secondary" onclick="goImportPrinters()">{{ ui.icon("upload") }} Import list</button>
+            <button class="secondary" onclick="goFindPrinters()">{{ ui.icon("search") }} Find printers</button>
+          </div>{% endif %}
         </div>
 
         <div class="card empty-state" id="printers-empty-state" hidden>
           {{ ui.icon("printer") }}
           <h3>No printers yet</h3>
-          <p class="sub">{% if user_role == 'admin' %}Search your network below, or add a printer yourself if you know its address.{% else %}Ask an admin to add one.{% endif %}</p>
+          <p class="sub">{% if user_role == 'admin' %}Search your network below, import a list, or add a printer yourself if you know its address.{% else %}Ask an admin to add one.{% endif %}</p>
         </div>
 
         <div class="card flush" id="printers-table-card">
@@ -180,6 +183,7 @@
             <div class="find-footer"><button type="submit" id="find-add">{{ ui.icon("plus") }} <span>Add printers</span></button>{% if setup_guide %}<a class="button secondary" id="find-continue" href="#setup" hidden>Continue the setup guide</a>{% endif %}</div>
           </form>
         </div>
+        {% include "_import.html" %}
         <div class="card">
           <div class="card-header"><h3>{{ ui.icon("plus") }} Add a printer yourself</h3></div>
           <form class="form-row" onsubmit="addPrinter(event)">
@@ -1625,7 +1629,8 @@ window.addEventListener('hashchange', () => renderChart());
 refreshAll();
 setInterval(() => { if (editingPrinterId === null && editingCodeId === null && editingDriverId === null && editingUserId === null) refreshAll({ auto: true }); }, 4000);
 </script>
-{% if user_role == 'admin' %}<script src="/static/settings.js?v={{ static_version }}"></script>{% endif %}
+{% if user_role == 'admin' %}<script src="/static/settings.js?v={{ static_version }}"></script>
+<script src="/static/import.js?v={{ static_version }}"></script>{% endif %}
 {% for address in console_scripts %}<script src="{{ address }}"></script>
 {% endfor %}
 </body>

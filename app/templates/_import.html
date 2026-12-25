@@ -1,0 +1,26 @@
+{# Adding printers from a spreadsheet, on the Printers page. import.js does the work. #}
+<div class="card flush" id="import-printers">
+  <div class="card-header"><h3>{{ ui.icon("file-text") }} Import a printer list</h3>
+    <a class="button secondary" href="/api/printers/import/template" download>{{ ui.icon("download") }} Download template</a></div>
+  <div class="import-file">
+    <div class="dropzone" id="import-drop">
+      {{ ui.icon("cloud-upload") }}
+      <strong id="import-file-name">Drop a spreadsheet here, or click to browse</strong>
+      <span class="muted small">Excel (.xlsx) or CSV, up to 1,000 printers</span>
+      <input type="file" id="import-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange="importFile(listFiles(this)[0]?.file)" aria-label="Spreadsheet with printers">
+    </div>
+  </div>
+  <p class="hint">Your own list works too, if its first row has headings. Only <strong>Name</strong> is required. Building, Floor, Room or area, Address, Type and Driver are optional. You can check and correct everything before it is added. Printers that you already have aren't changed.</p>
+  <p class="find-message error" id="import-error" role="alert" hidden></p>
+  <p class="find-message" id="import-summary" role="status" hidden></p>
+  <form id="import-results" onsubmit="addImportedPrinters(event)" hidden>
+    <div class="table-wrap">
+    <table id="import-table">
+      <thead><tr><th><input type="checkbox" id="import-all" onchange="selectAllImported(this.checked)" aria-label="Select all"></th><th>Name</th><th>Building</th><th>Floor</th><th>Room or area</th><th>Address</th><th>Type</th><th>Driver</th></tr></thead>
+      <tbody oninput="editImported(event)"></tbody>
+    </table>
+    </div>
+    <div class="find-footer"><button type="submit" id="import-add">{{ ui.icon("plus") }} <span>Add printers</span></button>
+      <button type="button" class="secondary" onclick="closeImport()">Close</button></div>
+  </form>
+</div>

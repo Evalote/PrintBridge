@@ -24,6 +24,7 @@ from . import driver_inspect
 from . import driver_package
 from . import driver_upload
 from . import https
+from . import printer_import
 from . import printer_search
 from . import printer_status
 from . import auth
@@ -221,6 +222,17 @@ class PrinterCreate(BaseModel):
     kind: PrinterKind = "office"
 
 
+class ImportedPrinter(PrinterCreate):
+    building: str = Field("", max_length=100)
+    floor: str = Field("", max_length=100)
+    driver_id: int | None = None
+    driver_model: str | None = None
+
+
+class PrinterImport(BaseModel):
+    printers: list[ImportedPrinter] = Field(max_length=printer_import.MAX_PRINTERS)
+
+
 class PrinterSearch(BaseModel):
     networks: str = Field(max_length=500)
 
@@ -395,18 +407,73 @@ def check_printer_address(address: str | None):
             "PrintBridge only manages network printers, not ones connected by USB."))
 
 
+def add_printer(conn, payload: PrinterCreate) -> dict:
+    check_printer_name(conn, payload.name)
+    check_printer_address(payload.printer_uri)
+    code = db.generate_code()
+    cur = conn.execute(
+        "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?)",
+        (payload.name, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
+    )
+    return {"id": cur.lastrowid, **payload.dict(), "status": "unknown", "quick_code": code}
+
+
 @app.post("/api/printers")
 def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
-        check_printer_name(conn, payload.name)
-        check_printer_address(payload.printer_uri)
-        code = db.generate_code()
-        cur = conn.execute(
-            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?)",
-            (payload.name, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
-        )
+        printer = add_printer(conn, payload)
     status_checker.check_soon()
-    return {"id": cur.lastrowid, **payload.dict(), "status": "unknown", "quick_code": code}
+    return printer
+
+
+@app.get("/api/printers/import/template")
+def import_template(_user: dict = Depends(require_admin)):
+    with db.get_db() as conn:
+        drivers = [r["name"] for r in conn.execute("SELECT DISTINCT name FROM drivers ORDER BY name COLLATE NOCASE")]
+    return Response(printer_import.template(drivers),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="printbridge-printers.xlsx"'})
+
+
+@app.post("/api/printers/import/preview")
+def preview_import(file: UploadFile = File(...), _user: dict = Depends(require_admin)):
+    """Reads a spreadsheet and says what is in it. Adds nothing: the console
+    sends the chosen printers to POST /api/printers/import."""
+    try:
+        found = printer_import.read(file.file)
+    except printer_import.ImportRefused as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    with db.get_db() as conn:
+        printers = [dict(r) for r in conn.execute("SELECT name, printer_uri FROM printers ORDER BY id")]
+        drivers = [describe_driver(r) for r in conn.execute("SELECT * FROM drivers ORDER BY id")]
+    rows = printer_import.review(found["rows"], printers, drivers, queue_name)
+    for row in rows:
+        try:
+            check_printer_address(row["printer_uri"])
+        except HTTPException as e:
+            row["problems"].append(e.detail)
+    return {"printers": rows, "ignored": found["ignored"]}
+
+
+@app.post("/api/printers/import")
+def import_printers(payload: PrinterImport, _user: dict = Depends(require_admin)):
+    """Adds the printers that it can. The answer has one result for each, in the
+    same order: its id, or the reason why it wasn't added."""
+    results = []
+    with db.get_db() as conn:
+        for printer in payload.printers:
+            try:
+                # Printers have one field for their location, so everything goes in there.
+                floor = f"Floor {printer.floor}" if printer.floor.isdecimal() else printer.floor
+                printer.location = ", ".join(filter(None, [printer.building, floor, printer.location]))
+                driver = check_driver(conn, printer.driver_id, printer.driver_model)
+                added = add_printer(conn, printer)
+                assign_driver(conn, added["id"], driver, printer.driver_model)
+                results.append({"id": added["id"], "error": None})
+            except HTTPException as e:
+                results.append({"id": None, "error": e.detail})
+    status_checker.check_soon()
+    return {"results": results}
 
 
 @app.post("/api/printers/check")
@@ -538,31 +605,35 @@ def set_code_limits(printer_id: int, payload: CodeLimits, _user: dict = Depends(
         return {**dict(updated), "code_status": code_status(updated)}
 
 
+def check_driver(conn, driver_id: int | None, driver_model: str | None):
+    """The driver with this id, or None if there is no id."""
+    if driver_id is None:
+        return None
+    driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (driver_id,)).fetchone()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    if driver_model is not None and driver_model not in model_names(driver):
+        raise HTTPException(status_code=422, detail="That driver package doesn't contain this Windows driver name")
+    return driver
+
+
+def assign_driver(conn, printer_id: int, driver, driver_model: str | None):
+    # Keep the free-text `driver` label in sync so older parts of the
+    # UI that just display a driver name still show something sane.
+    conn.execute(
+        "UPDATE printers SET driver_id = ?, driver = ?, driver_model = ? WHERE id = ?",
+        (driver["id"], driver["name"], driver_model, printer_id) if driver else (None, "", None, printer_id),
+    )
+
+
 @app.post("/api/printers/{printer_id}/driver")
 def set_printer_driver(printer_id: int, payload: PrinterDriverUpdate, _user: dict = Depends(require_admin)):
     with db.get_db() as conn:
         printer = conn.execute("SELECT id FROM printers WHERE id = ?", (printer_id,)).fetchone()
         if not printer:
             raise HTTPException(status_code=404, detail="Printer not found")
-
-        if payload.driver_id is not None:
-            driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (payload.driver_id,)).fetchone()
-            if not driver:
-                raise HTTPException(status_code=404, detail="Driver not found")
-            if payload.driver_model is not None and payload.driver_model not in model_names(driver):
-                raise HTTPException(status_code=422, detail="That driver package doesn't contain this Windows driver name")
-            # Keep the free-text `driver` label in sync so older parts of the
-            # UI that just display a driver name still show something sane.
-            conn.execute(
-                "UPDATE printers SET driver_id = ?, driver = ?, driver_model = ? WHERE id = ?",
-                (payload.driver_id, driver["name"], payload.driver_model, printer_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE printers SET driver_id = NULL, driver = '', driver_model = NULL WHERE id = ?",
-                (printer_id,),
-            )
-
+        driver = check_driver(conn, payload.driver_id, payload.driver_model)
+        assign_driver(conn, printer_id, driver, payload.driver_model)
         updated = conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,)).fetchone()
         return dict(updated)
 
