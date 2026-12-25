@@ -151,6 +151,7 @@
             </select>
             <select id="printers-driver" onchange="render()" aria-label="Filter by driver"></select>
             {% if user_role == 'admin' %}<button class="secondary" id="check-printers" onclick="checkPrinters()" title="Check now whether each printer is online">{{ ui.icon("refresh") }} <span>Check now</span></button>{% endif %}
+            <button class="secondary" data-page="labels" data-title="Quick code labels" onclick="openLabels()" title="Print a label with the quick code for each printer shown here">{{ ui.icon("printer") }} Print labels</button>
             <button class="secondary" onclick="exportPrinters()">{{ ui.icon("download") }} Export</button>
           </div>
           <div class="table-wrap">
@@ -194,6 +195,8 @@
         </div>
         {% endif %}
       </section>
+
+      {% include "_labels.html" %}
 
       <!-- Drivers -->
       <section class="page-section" id="page-drivers">
@@ -372,6 +375,7 @@
   </div>
 
 {% if setup_guide %}<script src="/static/setup.js?v={{ static_version }}"></script>{% endif %}
+<script src="/static/labels.js?v={{ static_version }}"></script>
 <script>
 const SIGN_IN_METHODS = {};
 {% for method in sign_in_methods %}
@@ -609,6 +613,7 @@ function formatDate(seconds, { time = true } = {}) {
 function render({ auto = false } = {}) {
   renderDashboard(auto);
   renderPrinters(auto);
+  renderLabels();
   renderDrivers(auto);
   renderDevices(auto);
   if (IS_ADMIN) renderUsers(auto);
@@ -1603,7 +1608,7 @@ async function regenerateCode(printerId) {
   if (printer.code_status === 'expired') limits += ' The new code will have no end date.';
   else if (printer.code_expires_at !== null) limits += ` The new code will also be valid through ${codeEndDate(printer)}.`;
   if (printer.code_max_uses !== null) limits += ` The new code can be used by ${plural(printer.code_max_uses, 'computer')}.`;
-  if (!confirm(`Replace the quick code for "${printer.name}"? The current code stops working immediately. Computers that already have the printer are not affected.${limits}`)) return;
+  if (!confirm(`Replace the quick code for "${printer.name}"? The current code stops working immediately. Computers that already have the printer are not affected. A printed label with the current code has to be replaced.${limits}`)) return;
   await fetch(`/api/printers/${printerId}/regenerate-code`, { method: 'POST' });
   refreshAll();
 }

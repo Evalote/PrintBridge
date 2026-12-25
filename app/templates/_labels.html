@@ -1,0 +1,34 @@
+<!-- Quick code labels, opened from the Printers page. labels.js fills it in. -->
+<section class="page-section" id="page-labels">
+  <div class="page-header">
+    <div><h1>Quick code labels</h1><p class="sub">Print these, cut along the dashed lines, and put one on each printer</p></div>
+    <div class="row">
+      <a class="button secondary" href="#printers">Back to printers</a>
+      <button id="labels-print" onclick="window.print()" disabled>{{ ui.icon("printer") }} Print</button>
+    </div>
+  </div>
+  <div class="labels-layout">
+    <div class="labels-options">
+      <div class="card">
+        <div class="form">
+          <label class="field">Size<select id="labels-size" onchange="renderLabels()">
+            <option value="small">Small, 10 on a page</option>
+            <option value="medium">Medium, 4 on a page</option>
+            <option value="large">Large, 1 on a page</option>
+          </select></label>
+          <label class="field">Server address on the labels<input id="labels-address" class="mono" maxlength="200" autocomplete="off" spellcheck="false" oninput="renderLabels()"></label>
+          <p class="hint">People type it the first time they open the app. Leave it empty to print labels without it.</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header"><h3>Printers</h3><button class="link" id="labels-all" onclick="selectAllLabels()">Select all</button></div>
+        <div class="labels-printers" id="labels-printers" onchange="selectLabel(event.target)"></div>
+      </div>
+      <p class="hint">Anyone who can read a label can use its code. If you regenerate a code, print that label again.</p>
+    </div>
+    <div>
+      <p class="muted" id="labels-summary" role="status"></p>
+      <div id="labels-sheets"></div>
+    </div>
+  </div>
+</section>
