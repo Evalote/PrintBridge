@@ -288,6 +288,18 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
 #found-table input[type=checkbox] { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 #found-table input:not([type=checkbox]) { width: 100%; min-width: 130px; }
 
+/* ---------- Import a printer list ---------- */
+.import-file { padding: 0 18px; }
+#import-table td:first-child, #import-table th:first-child { width: 48px; }
+#import-table input[type=checkbox] { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+#import-table input:not([type=checkbox]) { width: 100%; min-width: 90px; }
+#import-table .import-name input, #import-table .import-printer_uri input { min-width: 150px; }
+#import-table .import-floor input { min-width: 56px; }
+#import-table select { max-width: 170px; }
+#import-table tr:has(+ .import-notes) td { border-bottom: 0; }
+.import-notes td { padding-top: 0; }
+.import-notes .note { max-width: none; margin: 0; font-size: 12px; }
+
 .dropzone {
   display: grid; justify-items: center; gap: 3px; text-align: center; position: relative;
   padding: 22px 14px; border: 1.5px dashed var(--chart); border-radius: 10px;

@@ -208,6 +208,28 @@ nothing until you select printers and press **Add**.
 - On a company network, tell whoever watches over it before you search. Security systems
   can report a computer that contacts many addresses at once.
 
+## Importing a printer list
+
+**Import a printer list**, on the Printers page, adds many printers at once from an
+Excel workbook (.xlsx) or a CSV file. Only admins can use it. You see everything
+first, can correct it, and nothing is added until you press **Add**.
+
+- **Download template** gives you an Excel file with the right columns, and lists to
+  choose the type and driver from.
+- **Your own list** works too, if it has headings in its first rows. Only **Name** is
+  required. Building, Floor, Room or area, Address, Type and Driver are optional,
+  and common other names, such as "IP address" or "Hostname", are understood. Other
+  columns are ignored. In a workbook, the first sheet with a Name column is used.
+- **Drivers** are matched by the name on the Drivers page, or by the driver's name in
+  Windows. Upload them first, or assign them later.
+- **From a Windows print server:** this PowerShell command makes a list that you can
+  import: `Get-Printer | Export-Csv printers.csv -NoTypeInformation -Encoding UTF8`.
+  Verify the addresses, because it writes the names of Windows' printer ports there.
+- **Printers that you already have** are skipped, not changed. Each new printer gets a
+  new quick code, also when the list has codes in it.
+- **Limits:** 1,000 printers and 10 MB per file. Old .xls files and files with a
+  password must be saved as .xlsx first.
+
 ## Is a printer online?
 
 Once a minute, the server opens a connection to each printer and closes it again

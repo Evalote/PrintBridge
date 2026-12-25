@@ -60,8 +60,9 @@ install [on Windows only](docs/VENDOR_DRIVERS.md) for now.
    it right away: until the first account exists, anyone on your network can open
    and change everything.
 3. **Add your printers.** Press **Find printers** to search your network, and
-   select the ones to add. Or type a printer's address yourself, such as
-   `192.168.1.50`. Each printer gets its own quick code.
+   select the ones to add. **Import list** adds many at once from a spreadsheet.
+   Or type a printer's address yourself, such as `192.168.1.50`. Each printer
+   gets its own quick code.
    ([Printer not found?](docs/SERVER.md#finding-printers-on-the-network))
 4. **Set it up on a computer.** Install the Windows app from the same downloads
    page. It asks for your server's address, such as `192.168.1.10:8000`, and for
