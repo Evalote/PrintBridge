@@ -224,6 +224,21 @@ With one of the usual printer ports, or none, in the address, the server also
 tries ports 9100, 631 and 80, because a printer that is busy printing may refuse
 the first one. With any other port, it tries only that one.
 
+## Quick code labels
+
+**Print labels**, on the Printers page, makes a page of labels to cut out and
+put on the printers. Each one shows the printer's name, location and quick code,
+the server's address, and what to do with them. Everyone who can sign in can print them.
+
+- It starts with the printers that the search and filters show. Codes that have
+  expired or reached their limit aren't selected.
+- Three sizes: 10, 4 or 1 on a page. The pages fit both A4 and Letter paper. If
+  they come out too small, set the scale in the browser's print window to 100%.
+- A label shows the code's end date, if it has one. A maximum number of
+  computers isn't on it.
+- A label keeps showing the old code after an admin regenerates it, or after the
+  server's address changes. Print it again then.
+
 ## Security limits
 
 - Quick codes can be reused and don't expire, unless an admin sets limits: on

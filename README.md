@@ -21,6 +21,7 @@ their computer. They don't have to look up network addresses or hunt for drivers
 ## What you can do with it
 
 - **Add printers quickly.** A code never runs out, so one code can set up a whole team.
+- **Label your printers.** Print a label for each printer with its name and code, and people can help themselves.
 - **Manage everything in one place.** Printers, drivers, computers and people are all in a web page.
 - **Install the maker's driver on Windows.** Upload it once, and each computer gets it with the printer.
 - **Stay in control.** Admins can change things, and other people can only look. You can replace a code or cut off a computer at any time.
