@@ -5,6 +5,7 @@ a Windows driver's .inf file and the files next to it.
 - A .zip is kept as it is.
 - A .7z, .rar, .cab or setup .exe is opened with 7-Zip, and the folder with the
   printer's .inf file is put in a new .zip. The .exe itself is NEVER run.
+  Inno Setup programs, such as Epson's, take an extra step (inno_setup.py).
 - Several files, such as a folder picked in the browser, are put in a .zip too.
 - Mac and Linux drivers are stored for later. Anything else is refused, with a
   message that says what to do instead.
@@ -31,6 +32,7 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable, ContextManager
 
 from . import driver_package
+from . import inno_setup
 
 log = logging.getLogger("printbridge")
 
@@ -56,6 +58,7 @@ MAX_UNPACKED_BYTES = 4 * 1024 ** 3
 MAX_FILES = 20_000
 MAX_SECONDS = 300
 MAX_MEMORY = 2 * 1024 ** 3
+DOWNLOADER_BYTES = 10 * 1024 ** 2  # a smaller setup program without a driver probably downloads it
 NOBODY = 65534
 
 FOLDER_ADVICE = ("Open the vendor's download, find the folder with the .inf file, and drop that whole folder here. "
@@ -66,6 +69,10 @@ _one_at_a_time = threading.Lock()
 
 class UploadRefused(Exception):
     """The upload can't be used. The message is shown to the admin."""
+
+
+class NothingUsable(UploadRefused):
+    """This archive can't be opened or has no driver. Another one in the same upload might."""
 
 
 def prepare(uploads: list[tuple[str, BinaryIO]], folder: Path) -> Path:
@@ -154,16 +161,41 @@ def _repack(name: str, source: BinaryIO, folder: Path) -> Path:
         if not formats:
             raise UploadRefused("The file isn't what its name says, or it is damaged. Download it again.")
         with _one_at_a_time:
+            if start.startswith(b"MZ") and inno_setup.packed_data_as_xz(archive, work / "packed.xz", MAX_UNPACKED_BYTES):
+                return _repack_inno_setup(work, formats, name, folder)
             _unpack(archive, unpacked, formats, name)
-        entries = {p.relative_to(unpacked).as_posix(): (lambda p=p: p.open("rb")) for p in _plain_files(unpacked)}
-        is_program = name.lower().endswith(".exe")
-        what = "setup program" if is_program else "file"
-        return _zip_drivers(
-            entries, folder,
-            f"There is no Windows printer driver (.inf file) that can be reached in this {what}. {FOLDER_ADVICE}",
-            stem=Path(name).stem)
+        return _zip_unpacked(unpacked, folder, name)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _repack_inno_setup(work: Path, formats: list[str], name: str, folder: Path) -> Path:
+    """The driver is in an archive in the setup program: unpack twice."""
+    packed, contents, unpacked = work / "packed.xz", work / "contents", work / "files"
+    _unpack(packed, contents, ["xz"], name)
+    packed.unlink()
+    for data in _plain_files(contents):
+        for program in inno_setup.programs_inside(data, work / "inside"):
+            try:
+                _unpack(program, unpacked, formats, name)
+                return _zip_unpacked(unpacked, folder, name)
+            except NothingUsable:
+                continue
+    raise NothingUsable(_no_driver(name, work / "package"))
+
+
+def _zip_unpacked(unpacked: Path, folder: Path, name: str) -> Path:
+    entries = {p.relative_to(unpacked).as_posix(): (lambda p=p: p.open("rb")) for p in _plain_files(unpacked)}
+    return _zip_drivers(entries, folder, _no_driver(name, unpacked.parent / "package"), stem=Path(name).stem)
+
+
+def _no_driver(name: str, package: Path) -> str:
+    if not name.lower().endswith(".exe"):
+        return f"There is no Windows printer driver (.inf file) that can be reached in this file. {FOLDER_ADVICE}"
+    if package.stat().st_size < DOWNLOADER_BYTES:
+        return ("There is no Windows printer driver in this setup program. It is so small that it probably downloads the driver when it runs. "
+                'Look on the vendor\'s page for a larger file, often called just "Printer Driver".')
+    return f"There is no Windows printer driver (.inf file) that can be reached in this setup program. {FOLDER_ADVICE}"
 
 
 def _unpack(archive: Path, target: Path, formats: list[str], name: str):
@@ -204,8 +236,8 @@ def _unpack(archive: Path, target: Path, formats: list[str], name: str):
         if "password" in error.lower():
             raise UploadRefused("The file is locked with a password. Unpack it yourself and drop the folder here.")
     if name.lower().endswith(".exe"):
-        raise UploadRefused(f"This setup program can't be opened without running it. {FOLDER_ADVICE}")
-    raise UploadRefused("The file is damaged or in a form that can't be opened. Download it again, "
+        raise NothingUsable(f"This setup program can't be opened without running it. {FOLDER_ADVICE}")
+    raise NothingUsable("The file is damaged or in a form that can't be opened. Download it again, "
                         "or unpack it yourself and drop the folder here.")
 
 
@@ -278,7 +310,7 @@ def _zip_drivers(entries: dict[str, Callable[[], ContextManager[BinaryIO]]], fol
             if driver_package.parse_inf(driver_package.decode(data)):
                 driver_folders.add(PurePosixPath(name).parent)
     if not driver_folders:
-        raise UploadRefused(no_driver)
+        raise NothingUsable(no_driver)
 
     names = [n for n in entries if driver_folders & set(PurePosixPath(n).parents)]
     # With a single driver folder, drop what is above it: Windows limits how long a path can be.

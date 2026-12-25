@@ -71,6 +71,24 @@ def test_inf_models_per_architecture():
     assert driver_package.parse_inf(INF) == [("Acme Laser; PCL 6", "x64"), (PS, "x64"), (PS, "arm64")]
 
 
+def test_the_inf_for_current_windows_comes_first(tmp_path):
+    """Epson ships two, with the same names. Each has an empty section for the other's Windows versions."""
+    text = """[Version]
+Class=Printer
+[Manufacturer]
+"Acme"=Acme,NTamd64.5.2,NTarm64,NTamd64.10.0
+[Acme.NTamd64.5.2]
+{old}
+[Acme.NTamd64.10.0]
+{new}
+"""
+    model = '"Acme Jet" = Jet,USBPRINT\\Acme'
+    path = tmp_path / "acme.zip"
+    path.write_bytes(make_zip({"a_old.inf": text.format(old=model, new=""), "b_new.inf": text.format(old="", new=model)}))
+    assert [(m["name"], m["inf"]) for m in driver_package.windows_models(path)] == [
+        ("Acme Jet", "b_new.inf"), ("Acme Jet", "a_old.inf")]
+
+
 def test_inf_for_other_device_types_is_ignored():
     assert driver_package.parse_inf(INF.replace("Class=Printer", "Class=Net")) == []
 
