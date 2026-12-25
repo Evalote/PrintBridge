@@ -19,7 +19,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS printers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    location TEXT,
+    building TEXT,
+    floor TEXT,
+    location TEXT,  -- the room or area
     driver TEXT,
     driver_id INTEGER REFERENCES drivers(id),
     driver_model TEXT,

@@ -279,11 +279,16 @@ def test_find_and_add_in_the_console(client, network, live_url, browser_page, na
     page.wait_for_selector("#found-table >> text=too similar")  # and what was typed is still there
     assert field.input_value() == "Lobby"
     field.fill(name)
+    page.fill("#find-building", "Annex")
+    page.fill("#find-floor", "2")
     page.click("#find-add")
     page.wait_for_selector("#found-table .badge >> text=Added")
     page.wait_for_timeout(200)  # an <img onerror> fires a moment later
     assert page.evaluate("window.pwned") is None
     assert [p["name"] for p in client.get("/api/printers").json()] == ["Lobby", name]
+    added = client.get("/api/printers").json()[1]
+    assert not page.is_visible("#find-building")  # nothing is left to add
+    assert (added["building"], added["floor"], added["location"]) == ("Annex", "Floor 2", name)
 
 
 def test_from_the_setup_guide_and_back(client, network, live_url, browser_page):  # noqa: F811

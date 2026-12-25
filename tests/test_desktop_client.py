@@ -131,9 +131,9 @@ def test_windows_lists_only_printbridge_printers(monkeypatch):
     monkeypatch.setattr(desktop.platform, "system", lambda: "Windows")
     monkeypatch.setattr(desktop, "_windows_printers", lambda: [
         ("Microsoft Print to PDF", "PORTPROMPT:"), ("Upstairs_Printer", "PB_10.0.0.5_9100"), ("Front_Desk", "PB_Front_Desk")])
-    known = [{"name": "Front Desk", "location": "Floor 1"}, {"name": "Never added", "location": None}]
+    known = [{"name": "Front Desk", "building": "Annex", "floor": "Floor 1", "location": None}, {"name": "Never added", "location": None}]
     assert desktop.added_printers(known) == [
-        {"queue": "Front_Desk", "name": "Front Desk", "location": "Floor 1"},
+        {"queue": "Front_Desk", "name": "Front Desk", "location": "Annex, Floor 1"},
         {"queue": "Upstairs_Printer", "name": "Upstairs Printer", "location": ""}]
 
 

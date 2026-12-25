@@ -45,6 +45,12 @@ def test_one_email_to_admins_about_all_printers(office):
     assert len(office.emails) == 1
 
 
+def test_the_email_says_where_the_printer_is(office):
+    set_printers(office, building="Main building", floor="Floor 2", location="Room 204")
+    office.alerts.send_due()
+    assert "Location: Main building, Floor 2, Room 204" in office.emails[0][2]
+
+
 def test_another_email_after_it_was_back(office):
     office.alerts.send_due()
     with socket.create_server(("127.0.0.1", 0)) as printer:

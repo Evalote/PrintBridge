@@ -440,8 +440,6 @@ class Printers(ctk.CTkFrame):
             count = len(printers)
             self.status.configure(text_color=MUTED, text="No printers added on this computer yet" if not count else
                                   f"{count} printer{'s' if count != 1 else ''} on this computer")
-        # The rest of what the server says about a printer changes all the time.
-        waiting = [{key: p.get(key) for key in ("name", "location", "quick_code")} for p in waiting]
         if (printers, waiting) == (self.shown, self.waiting):
             return  # redrawing would make the list flicker
         self.shown, self.waiting = printers, waiting
