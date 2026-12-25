@@ -37,6 +37,7 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
         assert {r[1] for r in conn.execute("PRAGMA table_info(devices)")} >= {"key_hash", "revoked_at"}
         assert conn.execute("SELECT name FROM printers").fetchone()["name"] == "Legacy"
         assert conn.execute("SELECT kind FROM printers").fetchone()["kind"] == "office"
+        assert tuple(conn.execute("SELECT building, floor FROM printers").fetchone()) == (None, None)
         assert tuple(conn.execute("SELECT code_expires_at, code_max_uses, code_uses FROM printers").fetchone()) == (None, None, 0)
         assert conn.execute("SELECT role FROM users").fetchone()["role"] == "user"
 

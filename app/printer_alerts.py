@@ -31,7 +31,7 @@ def compose(printers) -> tuple[str, mailer.Email]:
     subject = f"{len(printers)} printers are offline" if several else f"Printer offline: {one_line(printers[0]['name'])[:100]}"
     items = []
     for p in printers:
-        place = one_line(p["location"])
+        place = ", ".join(filter(None, (one_line(p[field]) for field in ("building", "floor", "location"))))
         details = [("Location", place)] if place else []
         details += [("Address", p["printer_uri"]), ("Last answered", settings.format_time(p["last_online_at"]))]
         items.append(mailer.Item(one_line(p["name"]), "Offline", details))

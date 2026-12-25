@@ -208,6 +208,19 @@ nothing until you select printers and press **Add**.
 - On a company network, tell whoever watches over it before you search. Security systems
   can report a computer that contacts many addresses at once.
 
+## Printer locations
+
+Each printer can have a **building**, a **floor**, and a **room or area**. All
+three are optional. As soon as one printer has a building or floor, the Printers
+page groups the list by them and gets a location filter.
+
+- **There is no list of buildings to manage.** Type a name once, and it is suggested
+  the next time. A building disappears when no printer uses it any more.
+- **Capitals don't matter,** and a floor entered as `2` is saved as "Floor 2".
+- **From 0.2.0 or earlier:** what was in Location is now in **Room or area**. Edit a
+  printer (the pencil) to give it a building and floor.
+- **For programs:** the API calls them `building`, `floor` and `location` (the room or area).
+
 ## Is a printer online?
 
 Once a minute, the server opens a connection to each printer and closes it again

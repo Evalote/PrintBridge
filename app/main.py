@@ -8,14 +8,14 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Depends
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AfterValidator, AliasChoices, BaseModel, Field, StringConstraints
 
 from . import __version__
 from . import addons
@@ -213,9 +213,22 @@ def require_device(request: Request) -> dict:
 PrinterKind = Literal["office", "zpl", "epl", "cpcl", "label"]
 
 
+def floor_name(floor: str) -> str:
+    """So that "2" and "Floor 2" are the same floor."""
+    return f"Floor {floor}" if re.fullmatch(r"-?\d+", floor) else floor
+
+
+# Printers in the same building or on the same floor are found by these texts,
+# so there is no separate list of locations.
+Building = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+Floor = Annotated[Building, AfterValidator(floor_name)]
+
+
 class PrinterCreate(BaseModel):
     name: str
-    location: str = ""
+    building: Building = ""
+    floor: Floor = ""
+    location: str = ""  # the room or area
     driver: str = ""
     printer_uri: str = ""
     kind: PrinterKind = "office"
@@ -246,6 +259,8 @@ class PrinterDriverUpdate(BaseModel):
 
 class PrinterUpdate(BaseModel):
     name: str | None = None
+    building: Building | None = None
+    floor: Floor | None = None
     location: str | None = None
     printer_uri: str | None = None
     kind: PrinterKind = "office"  # only used when it is sent
@@ -402,8 +417,9 @@ def create_printer(payload: PrinterCreate, _user: dict = Depends(require_admin))
         check_printer_address(payload.printer_uri)
         code = db.generate_code()
         cur = conn.execute(
-            "INSERT INTO printers (name, location, driver, status, quick_code, printer_uri, kind, created_at) VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?)",
-            (payload.name, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
+            """INSERT INTO printers (name, building, floor, location, driver, status, quick_code, printer_uri, kind, created_at)
+               VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?)""",
+            (payload.name, payload.building, payload.floor, payload.location, payload.driver, code, payload.printer_uri, payload.kind, time.time()),
         )
     status_checker.check_soon()
     return {"id": cur.lastrowid, **payload.dict(), "status": "unknown", "quick_code": code}

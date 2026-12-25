@@ -146,6 +146,7 @@
         <div class="card flush" id="printers-table-card">
           <div class="toolbar">
             <div class="search">{{ ui.icon("search") }}<input type="search" id="printers-search" oninput="render()" placeholder="Search printers…" aria-label="Search printers by name, location, address or code"></div>
+            <select id="printers-place" onchange="render()" aria-label="Filter by location"></select>
             <select id="printers-status" onchange="render()" aria-label="Filter by status">
               <option value="">Any status</option><option value="online">Online</option><option value="offline">Offline</option><option value="unknown">Unknown</option>
             </select>
@@ -173,27 +174,36 @@
           <form id="find-results" onsubmit="addFoundPrinters(event)" hidden>
             <div class="table-wrap">
             <table id="found-table">
-              <thead><tr><th><input type="checkbox" id="find-all" onchange="selectAllFound(this.checked)" aria-label="Select all"></th><th>Name</th><th>Location</th><th>Type</th><th>Found</th></tr></thead>
+              <thead><tr><th><input type="checkbox" id="find-all" onchange="selectAllFound(this.checked)" aria-label="Select all"></th><th>Name</th><th>Room or area</th><th>Type</th><th>Found</th></tr></thead>
               <tbody onchange="showFoundCount()"></tbody>
             </table>
             </div>
-            <div class="find-footer"><button type="submit" id="find-add">{{ ui.icon("plus") }} <span>Add printers</span></button>{% if setup_guide %}<a class="button secondary" id="find-continue" href="#setup" hidden>Continue the setup guide</a>{% endif %}</div>
+            <div class="find-footer">
+              <label class="field">Building<input id="find-building" list="known-buildings" maxlength="100" placeholder="Optional, for all selected"></label>
+              <label class="field">Floor<input id="find-floor" list="known-floors" maxlength="100" placeholder="Optional, for all selected"></label>
+              <button type="submit" id="find-add">{{ ui.icon("plus") }} <span>Add printers</span></button>{% if setup_guide %}<a class="button secondary" id="find-continue" href="#setup" hidden>Continue the setup guide</a>{% endif %}</div>
           </form>
         </div>
         <div class="card">
           <div class="card-header"><h3>{{ ui.icon("plus") }} Add a printer yourself</h3></div>
-          <form class="form-row" onsubmit="addPrinter(event)">
+          <form class="form-row printer-form" onsubmit="addPrinter(event)">
             <label class="field">Printer name<input id="p-name" placeholder="e.g. Office LaserJet" required></label>
-            <label class="field">Location<input id="p-location" placeholder="e.g. Floor 2, Room 204"></label>
             <label class="field">Address<input id="p-uri" placeholder="e.g. ipp://192.168.1.50/ipp/print"></label>
             <label class="field">Type<select id="p-kind"></select></label>
+            <label class="field">Building<input id="p-building" list="known-buildings" maxlength="100" placeholder="Optional, e.g. Main building"></label>
+            <label class="field">Floor<input id="p-floor" list="known-floors" maxlength="100" placeholder="Optional, e.g. 2"></label>
+            <label class="field">Room or area<input id="p-location" placeholder="Optional, e.g. Room 204"></label>
             <button type="submit">{{ ui.icon("plus") }} Add printer</button>
           </form>
+          <p class="hint">Printers with a building or floor are grouped by it in the list above.</p>
           <p class="hint"><strong>Label or receipt printer?</strong> Choose its type, and assign its maker's driver for Windows computers. Most Zebra printers use ZPL; the manual says which language yours understands. With a plain IP address, these types use port 9100.</p>
           <p class="hint">Address is the printer's network location — an IPP URL for modern printers (<code>ipp://&lt;ip&gt;/ipp/print</code>) or a raw socket for older ones (<code>socket://&lt;ip&gt;:9100</code>). A plain IP address works too. Check the printer's network settings page or ask your network admin if you're not sure.</p>
         </div>
         {% endif %}
       </section>
+
+      <datalist id="known-buildings"></datalist>
+      <datalist id="known-floors"></datalist>
 
       <!-- Drivers -->
       <section class="page-section" id="page-drivers">
@@ -752,10 +762,60 @@ function renderChart(auto = false) {
   });
 }
 
+// ---------- Locations ----------
+// A building or floor exists because a printer names it. "location" is the room or area.
+const locationText = p => [p.building, p.floor, p.location].filter(Boolean).join(', ');
+const inOrder = new Intl.Collator(undefined, { numeric: true }).compare;  // Floor 2 before Floor 10
+// Capitals don't matter, so that "Main building" and "main building" are one group.
+const placeKey = (...names) => JSON.stringify(names.map(name => (name || '').toLowerCase()));
+
+// The printers of each building and floor, in the order to show them.
+function printerGroups(printers) {
+  const groups = new Map();
+  for (const p of printers) {
+    const key = placeKey(p.building, p.floor);
+    if (!groups.has(key)) groups.set(key, { key, building: p.building || '', floor: p.floor || '', printers: [] });
+    groups.get(key).printers.push(p);
+  }
+  const rank = g => g.building ? 0 : g.floor ? 1 : 2;
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b)
+    || inOrder(a.building.toLowerCase(), b.building.toLowerCase()) || inOrder(a.floor.toLowerCase(), b.floor.toLowerCase()));
+}
+
+const hasPlaces = () => printersCache.some(p => p.building || p.floor);
+
+function placeOptions() {
+  const options = [['', 'Any location']], seen = new Set();
+  for (const { key, building, floor } of printerGroups(printersCache)) {
+    const buildingKey = placeKey(building);
+    if (building && !seen.has(buildingKey)) options.push([buildingKey, building]);
+    seen.add(buildingKey);
+    if (floor) options.push([key, building ? `${building}, ${floor}` : floor]);
+    else if (!building) options.push([key, 'No building or floor']);
+  }
+  return options;
+}
+
+function setSuggestions(id, names) {
+  const known = new Map(names.filter(Boolean).map(name => [name.toLowerCase(), name]));
+  const html = [...known.values()].sort(inOrder).map(name => `<option value="${escapeAttr(name)}"></option>`).join('');
+  const list = document.getElementById(id);
+  if (list.filled !== html) list.innerHTML = list.filled = html;
+}
+
+function groupHeadingHtml({ building, floor, printers }) {
+  const offline = printers.filter(p => p.status === 'offline').length;
+  return `
+    <tr class="group-heading"><th colspan="7" scope="rowgroup"><div>${icon('map-pin')}
+      <strong>${escapeHtml([building, floor].filter(Boolean).join(', ')) || 'No building or floor'}</strong>
+      <span>${plural(printers.length, 'printer')}${offline ? `, ${offline} offline` : ''}</span></div></th></tr>`;
+}
+
 function filteredPrinters() {
-  const search = fieldValue('printers-search'), status = fieldValue('printers-status'), driver = fieldValue('printers-driver');
+  const search = fieldValue('printers-search'), status = fieldValue('printers-status'), driver = fieldValue('printers-driver'), place = fieldValue('printers-place');
   return printersCache.filter(p =>
-    matches(search, p.name, p.location, p.printer_uri, p.quick_code)
+    matches(search, p.name, locationText(p), p.printer_uri, p.quick_code)
+    && (!place || place === placeKey(p.building) || place === placeKey(p.building, p.floor))
     && (!status || p.status === status)
     && (!driver || (driver === 'none' ? !p.driver_id : String(p.driver_id) === driver)));
 }
@@ -764,18 +824,24 @@ function renderPrinters(auto) {
   show('printers-empty-state', printersCache.length === 0);
   show('printers-table-card', printersCache.length > 0);
   setFilterOptions('printers-driver', [['', 'Any driver'], ['none', 'No driver assigned'], ...driversCache.map(d => [d.id, d.name])]);
+  setFilterOptions('printers-place', placeOptions());
+  show('printers-place', hasPlaces());
+  setSuggestions('known-buildings', printersCache.map(p => p.building));
+  setSuggestions('known-floors', printersCache.map(p => p.floor));
   // Filtering redraws the table, which would throw away a half-finished edit.
-  for (const id of ['printers-search', 'printers-status', 'printers-driver']) {
+  for (const id of ['printers-search', 'printers-place', 'printers-status', 'printers-driver']) {
     document.getElementById(id).disabled = editingPrinterId !== null || editingCodeId !== null;
   }
-  setRows('printers-table', filteredPrinters().map(printerRowHtml).join('') || emptyRow(7, 'No printers match'), auto);
+  const rows = printers => printers.map(printerRowHtml).join('');
+  setRows('printers-table', (hasPlaces()
+    ? printerGroups(filteredPrinters()).map(group => groupHeadingHtml(group) + rows(group.printers)).join('') : rows(filteredPrinters())) || emptyRow(7, 'No printers match'), auto);
 }
 
 function exportPrinters() {
   // A leading = + - or @ would make a spreadsheet run the text as a formula.
   const cell = value => `"${String(value ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
-  const rows = [['Name', 'Type', 'Location', 'Address', 'Driver', 'Status', 'Quick code'],
-    ...filteredPrinters().map(p => [p.name, PRINTER_KINDS[p.kind], p.location, p.printer_uri, p.assigned_driver_name, p.status, p.quick_code])];
+  const rows = [['Name', 'Type', 'Building', 'Floor', 'Room or area', 'Address', 'Driver', 'Status', 'Quick code'],
+    ...filteredPrinters().map(p => [p.name, PRINTER_KINDS[p.kind], p.building, p.floor, p.location, p.printer_uri, p.assigned_driver_name, p.status, p.quick_code])];
   const link = document.createElement('a');
   // The mark at the start tells Excel the file is UTF-8.
   link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
@@ -1157,7 +1223,10 @@ function printerRowHtml(p) {
     return `
     <tr>
       <td><input id="edit-name-${p.id}" value="${escapeAttr(p.name)}" aria-label="Name" style="width:100%"></td>
-      <td><input id="edit-location-${p.id}" value="${escapeAttr(p.location || '')}" aria-label="Location" style="width:100%"></td>
+      <td class="edit-place">
+        <input id="edit-building-${p.id}" value="${escapeAttr(p.building)}" list="known-buildings" maxlength="100" placeholder="Building" aria-label="Building">
+        <input id="edit-floor-${p.id}" value="${escapeAttr(p.floor)}" list="known-floors" maxlength="100" placeholder="Floor" aria-label="Floor">
+        <input id="edit-location-${p.id}" value="${escapeAttr(p.location)}" placeholder="Room or area" aria-label="Room or area"></td>
       <td><input id="edit-uri-${p.id}" class="mono" value="${escapeAttr(p.printer_uri || '')}" aria-label="Address" style="width:100%"></td>
       <td colspan="2"><select id="edit-kind-${p.id}" aria-label="Type">${kindOptionsHtml(p.kind)}</select><div class="note">Driver and status can't be changed while editing</div></td>
       <td>${code}</td>
@@ -1213,7 +1282,7 @@ function cancelEditPrinter() {
 
 async function saveEditPrinter(id) {
   const name = document.getElementById(`edit-name-${id}`).value.trim();
-  const location = document.getElementById(`edit-location-${id}`).value.trim();
+  const [building, floor, location] = ['building', 'floor', 'location'].map(field => fieldValue(`edit-${field}-${id}`).trim());
   const printer_uri = document.getElementById(`edit-uri-${id}`).value.trim();
   const kind = document.getElementById(`edit-kind-${id}`).value;
 
@@ -1224,7 +1293,7 @@ async function saveEditPrinter(id) {
 
   const res = await fetch(`/api/printers/${id}`, {
     method: 'PATCH', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name, location, printer_uri, kind})
+    body: JSON.stringify({name, building, floor, location, printer_uri, kind})
   });
 
   if (!res.ok) {
@@ -1259,17 +1328,17 @@ async function createPrinter(printer) {
 async function addPrinter(e) {
   e.preventDefault();
   const name = document.getElementById('p-name').value.trim();
-  const location = document.getElementById('p-location').value.trim();
+  const [building, floor, location] = ['p-building', 'p-floor', 'p-location'].map(id => fieldValue(id).trim());
   const printer_uri = document.getElementById('p-uri').value.trim();
   const kind = document.getElementById('p-kind').value;
   if (!name) return;
-  const error = await createPrinter({name, location, printer_uri, kind});
+  const error = await createPrinter({name, building, floor, location, printer_uri, kind});
   if (error) {
     alert(`Couldn't add ${name}: ${error}`);
     return;
   }
   document.getElementById('p-name').value = '';
-  document.getElementById('p-location').value = '';
+  for (const id of ['p-building', 'p-floor', 'p-location']) document.getElementById(id).value = '';
   document.getElementById('p-uri').value = '';
   document.getElementById('p-kind').value = 'office';
   refreshAll();
@@ -1352,7 +1421,7 @@ function foundRowHtml(p, i) {
     <tr data-index="${i}">
       <td><input type="checkbox" data-field="selected" ${p.selected ?? p.identified ? 'checked' : ''} aria-label="${label('Add printer')}"></td>
       <td><input data-field="name" value="${escapeAttr(p.name)}" maxlength="200" aria-label="${label('Name')}"></td>
-      <td><input data-field="location" value="${escapeAttr(p.location)}" maxlength="200" placeholder="Optional" aria-label="${label('Location')}"></td>
+      <td><input data-field="location" value="${escapeAttr(p.location)}" maxlength="200" placeholder="Optional" aria-label="${label('Room or area')}"></td>
       <td><select data-field="kind" aria-label="${label('Type')}">${kindOptionsHtml(p.kind)}</select></td>
       <td>${address}${model}${warnings}</td>
     </tr>`;
@@ -1371,6 +1440,7 @@ function showFoundCount() {
   all.checked = count > 0 && count === boxes.length;
   all.indeterminate = count > 0 && count < boxes.length;
   all.hidden = button.hidden = !boxes.length;
+  document.querySelectorAll('.find-footer .field').forEach(field => { field.hidden = !boxes.length; });
   button.disabled = !count;
   button.querySelector('span').textContent = count ? `Add ${plural(count, 'printer')}` : 'Add printers';
 }
@@ -1384,6 +1454,7 @@ async function addFoundPrinters(e) {
       p[field.dataset.field] = field.type === 'checkbox' ? field.checked : field.value.trim();
     });
   });
+  const building = fieldValue('find-building').trim(), floor = fieldValue('find-floor').trim();
   const button = document.getElementById('find-add'), results = document.getElementById('find-results');
   results.inert = true;
   button.querySelector('span').textContent = 'Adding…';
@@ -1393,7 +1464,7 @@ async function addFoundPrinters(e) {
     try {
       const res = await fetch('/api/printers', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: p.name, location: p.location, printer_uri: p.printer_uri, kind: p.kind})
+        body: JSON.stringify({name: p.name, building, floor, location: p.location, printer_uri: p.printer_uri, kind: p.kind})
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `The server answered ${res.status}.`);
       p.added_as = p.name;

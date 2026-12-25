@@ -304,6 +304,11 @@ def _cups_queues() -> list[str]:
     return result.stdout.split()
 
 
+def full_location(printer: dict) -> str:
+    """Servers up to 0.2.0 only have "location", which is the room or area now."""
+    return ", ".join(filter(None, (printer.get(field) for field in ("building", "floor", "location"))))
+
+
 def added_printers(known: list[dict]) -> list[dict]:
     """The PrintBridge printers that are on this computer right now, also ones
     added with the command line client. `known` is the server's list, which has
@@ -320,7 +325,7 @@ def added_printers(known: list[dict]) -> list[dict]:
         printers.append({
             "queue": name,
             "name": match["name"] if match else name.replace("_", " "),
-            "location": (match.get("location") or "") if match else "",
+            "location": full_location(match) if match else "",
         })
     return sorted(printers, key=lambda p: p["name"].lower())
 
@@ -328,7 +333,8 @@ def added_printers(known: list[dict]) -> list[dict]:
 def waiting_printers(known: list[dict], assigned: list[int], added: list[dict]) -> list[dict]:
     """The printers assigned to this person that aren't on this computer yet."""
     queues = {p["queue"] for p in added}
-    return sorted((p for p in known if p["id"] in assigned and agent.sanitize_queue_name(p["name"]) not in queues),
+    return sorted(({"name": p["name"], "location": full_location(p), "quick_code": p.get("quick_code")} for p in known
+                   if p["id"] in assigned and agent.sanitize_queue_name(p["name"]) not in queues),
                   key=lambda p: p["name"].lower())
 
 
